@@ -1,0 +1,15 @@
+[versions]
+agp = "8.7.3"
+kotlin = "2.0.21"
+junit = "4.13.2"
+orgJson = "20240303"
+
+[libraries]
+junit = { module = "junit:junit", version.ref = "junit" }
+# Реальная реализация org.json для unit-тестов на JVM:
+# в android.jar методы JSONObject — заглушки, которые бросают исключение.
+org-json = { module = "org.json:json", version.ref = "orgJson" }
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
