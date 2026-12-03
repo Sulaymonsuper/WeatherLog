@@ -31,4 +31,34 @@
   `MainActivity.onCreate` вызывает загрузку/сохранение — смотреть в Logcat по фильтру
   `FileStorage` / `MainActivity`.
 
+## ДЗ 03 — UI #1 (экран редактирования)
+
+Экран редактирования наблюдения: `ui/edit/EditObservationScreen.kt`.
+
+| ToDo List                 | Weather Log                                   |
+|---------------------------|-----------------------------------------------|
+| текст дела                | описание наблюдения (поле растёт по вводу)    |
+| дедлайн (календарь)       | дата повторного замера (`DatePickerDialog`)   |
+| «дело сделано» → «сереет» | «наблюдение подтверждено» → карточка сереет   |
+| цвет + ColorPicker        | цвет метки + свой цвет                        |
+| важность                  | интенсивность (3 варианта, `FilterChip`)      |
+
+- Экран разбит на отдельные `@Composable`: `ObservationTextField`, `DeadlineRow`,
+  `ColorSelector` (+ `ColorSwatch`, `CustomColorSwatch`), `IntensitySelector`, `VerifiedRow`;
+  stateless-контейнер `EditObservationContent` и stateful `EditObservationScreen`.
+- Адаптивность: форма ограничена по ширине (`widthIn(max = 640.dp)`), контент скроллится,
+  квадратики цветов и чипы переносятся через `FlowRow`; ColorPicker в альбомной ориентации
+  раскладывается в две колонки.
+- Клавиатура: edge-to-edge + `Scaffold` (его `contentWindowInsets` включает ime) +
+  `windowSoftInputMode="adjustResize"`; контент уже в `verticalScroll`.
+- Состояние формы в `rememberSaveable` — переживает поворот.
+- Усложнение 2: цветные квадратики с чёрной рамкой, выбранный — с галочкой.
+- Усложнение 3: дополнительный квадратик-«палитра», долгое нажатие открывает экран
+  `ColorPicker` (`ui/colorpicker/ColorPicker.kt`) — отдельный отчуждаемый компонент
+  (`initialColor` на вход, `onColorSelected` на выход). Выбор пальцем по палитре, ползунок
+  яркости, прицел залит текущим цветом, квадрат текущего цвета со скруглением. Выбранный
+  цвет хранится в editor и подставляется при повторном открытии.
+- У каждого блока и у ColorPicker есть `@Preview` (пустой текст, длинный текст,
+  подтверждённое наблюдение, альбомная ориентация).
+
 Тесты: `./gradlew :app:testDebugUnitTest`
