@@ -38,6 +38,16 @@ class FileStorageTest {
     }
 
     @Test
+    fun `insert puts item at index and clamps out of range`() {
+        val s = storage()
+        s.add(obs("1"))
+        s.add(obs("3"))
+        s.insert(obs("2"), 1)
+        s.insert(obs("9"), 100)
+        assertEquals(listOf("1", "2", "3", "9"), s.items.map { it.uid })
+    }
+
+    @Test
     fun `remove by missing uid does nothing`() {
         val s = storage()
         s.add(obs("1"))

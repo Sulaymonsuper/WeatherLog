@@ -37,6 +37,20 @@ class FileStorage(private val file: File) {
         log.debug("add: uid={}, replaced={}", item.uid, index >= 0)
     }
 
+    /**
+     * Вставляет наблюдение на позицию [index] (для отмены удаления). Если наблюдение с таким
+     * uid уже есть — заменяет его на месте, как [add]. Выход за границы приводится к допустимому.
+     */
+    fun insert(item: WeatherObservation, index: Int) {
+        val existing = _items.indexOfFirst { it.uid == item.uid }
+        if (existing >= 0) {
+            _items[existing] = item
+        } else {
+            _items.add(index.coerceIn(0, _items.size), item)
+        }
+        log.debug("insert: uid={}, index={}", item.uid, index)
+    }
+
     /** @return true, если дело было найдено и удалено. */
     fun remove(uid: String): Boolean {
         val removed = _items.removeAll { it.uid == uid }

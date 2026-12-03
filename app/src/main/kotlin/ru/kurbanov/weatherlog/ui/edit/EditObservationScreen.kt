@@ -6,9 +6,9 @@
 
 package ru.kurbanov.weatherlog.ui.edit
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,7 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
@@ -52,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,18 +62,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import ru.kurbanov.weatherlog.domain.Intensity
 import ru.kurbanov.weatherlog.domain.WeatherObservation
-import ru.kurbanov.weatherlog.ui.colorpicker.ColorPicker
+import ru.kurbanov.weatherlog.ui.formatDate
+import ru.kurbanov.weatherlog.ui.label
 import ru.kurbanov.weatherlog.ui.theme.WeatherLogTheme
 import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 /** Предустановленные цвета метки (ARGB-Int). Первый — белый, как в модели по умолчанию. */
 private val PresetColors: List<Int> = listOf(
@@ -85,17 +84,21 @@ private val RainbowColors = List(7) { Color.hsv(it * 60f, 1f, 1f) }
 /**
  * Экран создания/редактирования наблюдения.
  *
- * Состояние формы хранится в rememberSaveable и переживает поворот экрана.
- * [observation] задаёт только начальные значения (и uid), сохранение отдаётся наверх
- * колбэком [onSave] — экран ничего не знает о хранилище.
+ * Состояние формы хранится в rememberSaveable и переживает поворот экрана и переходы
+ * по навигации. [observation] задаёт только начальные значения (и uid). Экран не знает
+ * ни о хранилище, ни о NavController: всё наружу уходит лямбдами.
  *
- * Выбор своего цвета открывается долгим нажатием на «палитру» в ряду цветов; значение
- * кастомного цвета живёт здесь, в editor, поэтому при повторном открытии ColorPicker
- * начинается с него.
+ * Выбор своего цвета: долгое нажатие на «палитру» вызывает [onOpenColorPicker] с текущим
+ * цветом, а результат возвращается параметром [pickedColor]; после применения экран
+ * сообщает об этом через [onPickedColorConsumed]. Значение своего цвета живёт здесь,
+ * поэтому при повторном открытии ColorPicker начинается с него.
  */
 @Composable
 fun EditObservationScreen(
     observation: WeatherObservation,
+    pickedColor: Int?,
+    onPickedColorConsumed: () -> Unit,
+    onOpenColorPicker: (currentColor: Int) -> Unit,
     onSave: (WeatherObservation) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -109,22 +112,14 @@ fun EditObservationScreen(
     var nextCheckAt by rememberSaveable { mutableStateOf(observation.nextCheckAt?.epochSecond) }
     var isVerified by rememberSaveable { mutableStateOf(observation.isVerified) }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
-    var showColorPicker by rememberSaveable { mutableStateOf(false) }
 
-    BackHandler(enabled = showColorPicker) { showColorPicker = false }
-
-    if (showColorPicker) {
-        ColorPickerScreen(
-            initialColor = customColor ?: color,
-            onColorSelected = {
-                customColor = it
-                color = it
-                showColorPicker = false
-            },
-            onBack = { showColorPicker = false },
-            modifier = modifier,
-        )
-        return
+    // Цвет, выбранный на экране ColorPicker, приходит сюда один раз.
+    LaunchedEffect(pickedColor) {
+        if (pickedColor != null) {
+            customColor = pickedColor
+            color = pickedColor
+            onPickedColorConsumed()
+        }
     }
 
     if (showDatePicker) {
@@ -173,41 +168,12 @@ fun EditObservationScreen(
             color = color,
             customColor = customColor,
             onColorChange = { color = it },
-            onOpenColorPicker = { showColorPicker = true },
+            onOpenColorPicker = { onOpenColorPicker(customColor ?: color) },
             nextCheckAt = nextCheckAt,
             onPickDate = { showDatePicker = true },
             onClearDate = { nextCheckAt = null },
             isVerified = isVerified,
             onVerifiedChange = { isVerified = it },
-            modifier = Modifier.padding(innerPadding),
-        )
-    }
-}
-
-/** Экран с компонентом ColorPicker (пока без навигации — она появится в ДЗ 04). */
-@Composable
-private fun ColorPickerScreen(
-    initialColor: Int,
-    onColorSelected: (Int) -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text("Свой цвет") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        ColorPicker(
-            initialColor = initialColor,
-            onColorSelected = onColorSelected,
             modifier = Modifier.padding(innerPadding),
         )
     }
@@ -236,9 +202,9 @@ fun EditObservationContent(
     modifier: Modifier = Modifier,
 ) {
     // Подтверждённое наблюдение «сереет»: фон карточки и содержимое приглушаются.
+    val surface = MaterialTheme.colorScheme.surface
     val containerColor by animateColorAsState(
-        if (isVerified) MaterialTheme.colorScheme.surfaceContainerHighest
-        else MaterialTheme.colorScheme.surface,
+        if (isVerified) lerp(surface, MaterialTheme.colorScheme.onSurface, 0.18f) else surface,
         label = "container",
     )
     val contentAlpha by animateFloatAsState(if (isVerified) 0.5f else 1f, label = "alpha")
@@ -253,6 +219,7 @@ fun EditObservationContent(
         Card(
             modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = containerColor),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -286,21 +253,23 @@ private fun ObservationTextField(text: String, onTextChange: (String) -> Unit) {
 
 @Composable
 private fun DeadlineRow(nextCheckAt: Long?, onPickDate: () -> Unit, onClearDate: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        OutlinedButton(onClick = onPickDate) { Text("Выбрать дату") }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(onClick = onPickDate) { Text("Выбрать дату") }
+            if (nextCheckAt != null) {
+                TextButton(onClick = onClearDate) { Text("Сбросить") }
+            }
+        }
+        // Подпись на всю ширину — переносится по словам, а не по буквам.
         Text(
             text = if (nextCheckAt == null) "Повторный замер: не задан"
             else "Повторный замер: ${formatDate(nextCheckAt)}",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.bodyMedium,
         )
-        if (nextCheckAt != null) {
-            TextButton(onClick = onClearDate) { Text("Сбросить") }
-        }
     }
 }
 
@@ -448,18 +417,6 @@ private fun VerifiedRow(isVerified: Boolean, onVerifiedChange: (Boolean) -> Unit
         Text("Наблюдение подтверждено")
     }
 }
-
-private val Intensity.label: String
-    get() = when (this) {
-        Intensity.MILD -> "Слабая"
-        Intensity.NORMAL -> "Обычная"
-        Intensity.EXTREME -> "Сильная"
-    }
-
-private fun formatDate(epochSecond: Long): String =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-        .withZone(ZoneOffset.UTC)
-        .format(Instant.ofEpochSecond(epochSecond))
 
 // ---------- Превью: проверяем длинный текст, пустое значение и включённый isVerified ----------
 
