@@ -1,0 +1,263 @@
+package ru.kurbanov.weatherlog.ui.list
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import ru.kurbanov.weatherlog.domain.Intensity
+import ru.kurbanov.weatherlog.domain.WeatherObservation
+import ru.kurbanov.weatherlog.ui.formatDate
+import ru.kurbanov.weatherlog.ui.label
+import ru.kurbanov.weatherlog.ui.theme.WeatherLogTheme
+import java.time.Instant
+
+/**
+ * Экран со списком наблюдений. Про навигацию и хранилище не знает: данные приходят
+ * параметром, события уходят лямбдами.
+ *
+ * - тап по элементу — [onItemClick] (передаём только uid, не объект целиком);
+ * - «+» — [onAddClick];
+ * - свайп влево открывает кнопку Delete; после удаления показывается снекбар «Отменить»,
+ *   чтобы случайный жест не уничтожал данные без следа.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ObservationListScreen(
+    observations: List<WeatherObservation>,
+    onItemClick: (uid: String) -> Unit,
+    onAddClick: () -> Unit,
+    onDelete: (WeatherObservation) -> Unit,
+    onRestore: (WeatherObservation, index: Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    Scaffold(
+        modifier = modifier,
+        topBar = { TopAppBar(title = { Text("Мои наблюдения") }) },
+        floatingActionButton = {
+            FloatingActionButton(onClick = onAddClick) {
+                Icon(Icons.Default.Add, contentDescription = "Новое наблюдение")
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
+        if (observations.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(innerPadding).padding(32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Пока нет наблюдений. Нажмите «+», чтобы добавить первое.")
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                // запас снизу, чтобы кнопка «+» не закрывала последнюю строку
+                contentPadding = PaddingValues(bottom = 88.dp),
+            ) {
+                // key обязателен: после удаления состояние свайпа не «переедет» на соседа
+                items(observations, key = { it.uid }) { observation ->
+                    SwipeToDeleteRow(
+                        observation = observation,
+                        onClick = { onItemClick(observation.uid) },
+                        onDelete = {
+                            val index = observations.indexOf(observation)
+                            onDelete(observation)
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                val result = snackbarHostState.showSnackbar(
+                                    message = "Наблюдение удалено",
+                                    actionLabel = "Отменить",
+                                    duration = SnackbarDuration.Long,
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    onRestore(observation, index)
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Строка со свайпом влево. Жест «завершается» на EndToStart: строка уезжает, и на её месте
+ * остаётся фон с кнопкой Delete. Нажатие на фон вне кнопки возвращает строку обратно.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeToDeleteRow(
+    observation: WeatherObservation,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { it == SwipeToDismissBoxValue.EndToStart },
+    )
+    val scope = rememberCoroutineScope()
+
+    SwipeToDismissBox(
+        state = state,
+        modifier = modifier,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .clickable { scope.launch { state.snapTo(SwipeToDismissBoxValue.Settled) } }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Button(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Delete")
+                }
+            }
+        },
+    ) {
+        ObservationRow(observation = observation, onClick = onClick)
+    }
+}
+
+/**
+ * Одна строка списка. Жёсткой высоты нет: строка занимает столько, сколько запросило
+ * содержимое — один короткий текст даёт низкую строку, длинный — высокую, без обрезки.
+ * Подтверждённое наблюдение приглушено.
+ */
+@Composable
+private fun ObservationRow(
+    observation: WeatherObservation,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // Surface с непрозрачным фоном нужен, чтобы красный фон свайпа не просвечивал.
+    Surface(modifier = modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onClick)
+                    .alpha(if (observation.isVerified) 0.5f else 1f)
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(Color(observation.color))
+                        .border(1.dp, Color.Black, CircleShape),
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = observation.text.ifBlank { "(без описания)" },
+                        style = MaterialTheme.typography.bodyLarge,
+                        textDecoration = if (observation.isVerified) TextDecoration.LineThrough else null,
+                    )
+                    Text(
+                        text = buildString {
+                            append(observation.intensity.label)
+                            observation.nextCheckAt?.let { append(" · повторный замер: ${formatDate(it.epochSecond)}") }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (observation.isVerified) {
+                    Icon(Icons.Default.Check, contentDescription = "Подтверждено")
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+private val previewItems = listOf(
+    WeatherObservation("Ясно", Intensity.NORMAL, uid = "1", color = 0xFFB3E5FC.toInt()),
+    WeatherObservation(
+        "Утром туман, к полудню разошёлся. Ветер северный, 3–5 м/с, к вечеру усилился, " +
+            "ночью ожидается первый заморозок, давление растёт.",
+        Intensity.MILD,
+        uid = "2",
+        color = 0xFFC8E6C9.toInt(),
+        nextCheckAt = Instant.ofEpochSecond(1_800_000_000),
+    ),
+    WeatherObservation("Гроза", Intensity.EXTREME, uid = "3", color = 0xFFFFCDD2.toInt(), isVerified = true),
+)
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun ListPreview() {
+    WeatherLogTheme {
+        ObservationListScreen(previewItems, onItemClick = {}, onAddClick = {}, onDelete = {}, onRestore = { _, _ -> })
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun EmptyListPreview() {
+    WeatherLogTheme {
+        ObservationListScreen(emptyList(), onItemClick = {}, onAddClick = {}, onDelete = {}, onRestore = { _, _ -> })
+    }
+}
