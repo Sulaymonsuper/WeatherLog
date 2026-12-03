@@ -1,19 +1,9 @@
-# Gradle
-.gradle/
-build/
-!gradle/wrapper/gradle-wrapper.jar
-
-# Android Studio / IntelliJ
-.idea/
 *.iml
-local.properties
-captures/
-.externalNativeBuild/
-.cxx/
-
-# OS
+.gradle/
+/local.properties
+/.idea/
 .DS_Store
-Thumbs.db
-
-# Logs
-*.log
+build/
+/captures
+.externalNativeBuild
+.cxx

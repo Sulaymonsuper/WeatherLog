@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "WeatherLog"
-include(":domain")
+include(":app")
