@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Основная тема приложения (после заставки). -->
+    <style name="Theme.WeatherLog" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Тема запуска: экран-заставка описывается темой, отдельной activity нет.
+         Библиотека core-splashscreen даёт то же поведение и на Android < 12. -->
+    <style name="Theme.WeatherLog.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.WeatherLog</item>
+    </style>
+</resources>
