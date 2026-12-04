@@ -5,6 +5,7 @@ coreKtx = "1.15.0"
 coreSplashscreen = "1.0.1"
 activityCompose = "1.9.3"
 navigationCompose = "2.8.4"
+coroutines = "1.9.0"
 composeBom = "2024.10.01"
 slf4j = "2.0.16"
 logbackAndroid = "3.0.0"
@@ -27,6 +28,9 @@ androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 # Логирование: фасад SLF4J + реализация logback-android
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 logback-android = { module = "com.github.tony19:logback-android", version.ref = "logbackAndroid" }
+
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
 # Реальная реализация org.json для unit-тестов на JVM (в android.jar методы — заглушки)

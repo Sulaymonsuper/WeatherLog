@@ -21,12 +21,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -40,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -53,36 +57,69 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ru.kurbanov.weatherlog.domain.Intensity
 import ru.kurbanov.weatherlog.domain.WeatherObservation
+import ru.kurbanov.weatherlog.list.ListAction
+import ru.kurbanov.weatherlog.list.ListState
 import ru.kurbanov.weatherlog.ui.formatDate
 import ru.kurbanov.weatherlog.ui.label
 import ru.kurbanov.weatherlog.ui.theme.WeatherLogTheme
 import java.time.Instant
 
 /**
- * Экран со списком наблюдений. Про навигацию и хранилище не знает: данные приходят
- * параметром, события уходят лямбдами.
+ * Главный экран — список наблюдений. Чистое представление: получает [state] и
+ * отправляет [ListAction] через [onAction]. Прямых изменений состояния и походов за
+ * данными здесь нет; навигация приходит лямбдами.
  *
  * - тап по элементу — [onItemClick] (передаём только uid, не объект целиком);
  * - «+» — [onAddClick];
- * - свайп влево открывает кнопку Delete; после удаления показывается снекбар «Отменить»,
- *   чтобы случайный жест не уничтожал данные без следа.
+ * - свайп влево открывает кнопку Delete; после удаления показывается снекбар «Отменить».
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ObservationListScreen(
-    observations: List<WeatherObservation>,
+    state: ListState,
+    onAction: (ListAction) -> Unit,
     onItemClick: (uid: String) -> Unit,
     onAddClick: () -> Unit,
-    onDelete: (WeatherObservation) -> Unit,
-    onRestore: (WeatherObservation, index: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+
+    // Снекбар «Отменить» живёт, пока в состоянии есть отменяемое удаление.
+    LaunchedEffect(state.pendingUndo) {
+        if (state.pendingUndo != null) {
+            val result = snackbarHostState.showSnackbar(
+                message = "Наблюдение удалено",
+                actionLabel = "Отменить",
+                duration = SnackbarDuration.Long,
+            )
+            onAction(
+                if (result == SnackbarResult.ActionPerformed) ListAction.UndoDelete
+                else ListAction.UndoExpired,
+            )
+        }
+    }
+
+    // Ошибка показывается один раз и тут же «гасится» действием.
+    LaunchedEffect(state.error) {
+        val message = state.error
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+            onAction(ListAction.ErrorShown)
+        }
+    }
 
     Scaffold(
         modifier = modifier,
-        topBar = { TopAppBar(title = { Text("Мои наблюдения") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Мои наблюдения") },
+                actions = {
+                    IconButton(onClick = { onAction(ListAction.Refresh) }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Обновить")
+                    }
+                },
+            )
+        },
         floatingActionButton = {
             FloatingActionButton(onClick = onAddClick) {
                 Icon(Icons.Default.Add, contentDescription = "Новое наблюдение")
@@ -90,12 +127,16 @@ fun ObservationListScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
-        if (observations.isEmpty()) {
+        if (state.items.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(innerPadding).padding(32.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Пока нет наблюдений. Нажмите «+», чтобы добавить первое.")
+                if (state.isLoading) {
+                    CircularProgressIndicator()
+                } else {
+                    Text("Пока нет наблюдений. Нажмите «+», чтобы добавить первое.")
+                }
             }
         } else {
             LazyColumn(
@@ -104,25 +145,11 @@ fun ObservationListScreen(
                 contentPadding = PaddingValues(bottom = 88.dp),
             ) {
                 // key обязателен: после удаления состояние свайпа не «переедет» на соседа
-                items(observations, key = { it.uid }) { observation ->
+                items(state.items, key = { it.uid }) { observation ->
                     SwipeToDeleteRow(
                         observation = observation,
                         onClick = { onItemClick(observation.uid) },
-                        onDelete = {
-                            val index = observations.indexOf(observation)
-                            onDelete(observation)
-                            scope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                val result = snackbarHostState.showSnackbar(
-                                    message = "Наблюдение удалено",
-                                    actionLabel = "Отменить",
-                                    duration = SnackbarDuration.Long,
-                                )
-                                if (result == SnackbarResult.ActionPerformed) {
-                                    onRestore(observation, index)
-                                }
-                            }
-                        },
+                        onDelete = { onAction(ListAction.Delete(observation.uid)) },
                     )
                 }
             }
@@ -250,7 +277,7 @@ private val previewItems = listOf(
 @Composable
 private fun ListPreview() {
     WeatherLogTheme {
-        ObservationListScreen(previewItems, onItemClick = {}, onAddClick = {}, onDelete = {}, onRestore = { _, _ -> })
+        ObservationListScreen(ListState(items = previewItems), onAction = {}, onItemClick = {}, onAddClick = {})
     }
 }
 
@@ -258,6 +285,14 @@ private fun ListPreview() {
 @Composable
 private fun EmptyListPreview() {
     WeatherLogTheme {
-        ObservationListScreen(emptyList(), onItemClick = {}, onAddClick = {}, onDelete = {}, onRestore = { _, _ -> })
+        ObservationListScreen(ListState(), onAction = {}, onItemClick = {}, onAddClick = {})
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun LoadingPreview() {
+    WeatherLogTheme {
+        ObservationListScreen(ListState(isLoading = true), onAction = {}, onItemClick = {}, onAddClick = {})
     }
 }

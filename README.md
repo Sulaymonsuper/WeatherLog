@@ -83,4 +83,12 @@
 - Правки по ДЗ 03: подпись даты вынесена под кнопки (не ломается по буквам), подтверждённое
   наблюдение заметно серит карточку.
 
+## ДЗ 05 — Architecture
+
+Главный экран переведён на однонаправленный поток: `ListState`, `ListAction`, `reduce`,
+`ObservationsStore`, `ObservationsService`, контейнер `AppGraph`. Подробно, с таблицей
+компонентов (вход / выход / зависимости) — в [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+`ObservationsHolder` из ДЗ 04 удалён. Усложнение (гонка ответов) сделано: номера запросов
+в `reduce` + тест.
+
 Тесты: `./gradlew :app:testDebugUnitTest`

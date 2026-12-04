@@ -16,9 +16,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import ru.kurbanov.weatherlog.ObservationsHolder
 import ru.kurbanov.weatherlog.domain.Intensity
 import ru.kurbanov.weatherlog.domain.WeatherObservation
+import ru.kurbanov.weatherlog.list.ListAction
+import ru.kurbanov.weatherlog.list.ObservationsStore
 import ru.kurbanov.weatherlog.ui.colorpicker.ColorPickerScreen
 import ru.kurbanov.weatherlog.ui.edit.EditObservationScreen
 import ru.kurbanov.weatherlog.ui.list.ObservationListScreen
@@ -49,7 +50,7 @@ object Routes {
  */
 @Composable
 fun WeatherLogNavHost(
-    holder: ObservationsHolder,
+    store: ObservationsStore,
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
 ) {
@@ -59,8 +60,10 @@ fun WeatherLogNavHost(
         modifier = modifier,
     ) {
         composable(Routes.LIST) {
+            val state by store.state.collectAsState()
             ObservationListScreen(
-                observations = holder.items,
+                state = state,
+                onAction = store::dispatch,
                 // launchSingleTop: двойное нажатие не открывает два экрана подряд
                 onItemClick = { uid ->
                     navController.navigate(Routes.edit(uid)) { launchSingleTop = true }
@@ -68,8 +71,6 @@ fun WeatherLogNavHost(
                 onAddClick = {
                     navController.navigate(Routes.edit()) { launchSingleTop = true }
                 },
-                onDelete = { holder.delete(it.uid) },
-                onRestore = { item, index -> holder.restore(item, index) },
             )
         }
 
@@ -85,7 +86,7 @@ fun WeatherLogNavHost(
         ) { entry ->
             val uid = entry.arguments?.getString(Routes.ARG_OBSERVATION_ID)
             val observation = remember(uid) {
-                uid?.let { holder.find(it) }
+                store.state.value.items.firstOrNull { it.uid == uid }
                     ?: WeatherObservation(text = "", intensity = Intensity.NORMAL)
             }
             // Результат экрана ColorPicker приходит через savedStateHandle этой записи.
@@ -101,7 +102,7 @@ fun WeatherLogNavHost(
                     navController.navigate(Routes.colorPicker(current)) { launchSingleTop = true }
                 },
                 onSave = {
-                    holder.upsert(it)
+                    store.dispatch(ListAction.Save(it))
                     navController.popBackStack()
                 },
                 onClose = { navController.popBackStack() },
