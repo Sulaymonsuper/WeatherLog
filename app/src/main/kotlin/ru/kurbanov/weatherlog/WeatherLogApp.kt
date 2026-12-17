@@ -10,6 +10,6 @@ class WeatherLogApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        graph = AppGraph(filesDir)
+        graph = AppGraph(this)
     }
 }

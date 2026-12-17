@@ -48,6 +48,14 @@ class FileStorageTest {
     }
 
     @Test
+    fun `clear empties the storage`() {
+        val s = storage()
+        s.add(obs("1"))
+        s.clear()
+        assertTrue(s.items.isEmpty())
+    }
+
+    @Test
     fun `remove by missing uid does nothing`() {
         val s = storage()
         s.add(obs("1"))

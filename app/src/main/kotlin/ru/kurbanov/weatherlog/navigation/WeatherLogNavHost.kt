@@ -6,8 +6,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
@@ -19,7 +22,7 @@ import androidx.navigation.navArgument
 import ru.kurbanov.weatherlog.domain.Intensity
 import ru.kurbanov.weatherlog.domain.WeatherObservation
 import ru.kurbanov.weatherlog.list.ListAction
-import ru.kurbanov.weatherlog.list.ObservationsStore
+import ru.kurbanov.weatherlog.list.ObservationsViewModel
 import ru.kurbanov.weatherlog.ui.colorpicker.ColorPickerScreen
 import ru.kurbanov.weatherlog.ui.edit.EditObservationScreen
 import ru.kurbanov.weatherlog.ui.list.ObservationListScreen
@@ -50,20 +53,24 @@ object Routes {
  */
 @Composable
 fun WeatherLogNavHost(
-    store: ObservationsStore,
+    viewModelFactory: ViewModelProvider.Factory,
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
 ) {
+    // ViewModel привязана к activity и общая для всех экранов графа; переживает поворот.
+    val viewModel: ObservationsViewModel = viewModel(factory = viewModelFactory)
+
     NavHost(
         navController = navController,
         startDestination = Routes.LIST,
         modifier = modifier,
     ) {
         composable(Routes.LIST) {
-            val state by store.state.collectAsState()
+            val state by viewModel.state.collectAsStateWithLifecycle()
             ObservationListScreen(
                 state = state,
-                onAction = store::dispatch,
+                events = viewModel.events,
+                onAction = viewModel::dispatch,
                 // launchSingleTop: двойное нажатие не открывает два экрана подряд
                 onItemClick = { uid ->
                     navController.navigate(Routes.edit(uid)) { launchSingleTop = true }
@@ -85,9 +92,18 @@ fun WeatherLogNavHost(
             ),
         ) { entry ->
             val uid = entry.arguments?.getString(Routes.ARG_OBSERVATION_ID)
-            val observation = remember(uid) {
-                store.state.value.items.firstOrNull { it.uid == uid }
-                    ?: WeatherObservation(text = "", intensity = Intensity.NORMAL)
+            // Наблюдение берём из StateFlow реактивно: после восстановления процесса кэш
+            // читается асинхронно, и обычный remember(uid) «залип» бы на пустой заготовке.
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            val stored = if (uid != null) state.items.firstOrNull { it.uid == uid } else null
+            val observation = if (uid == null) {
+                remember { WeatherObservation(text = "", intensity = Intensity.NORMAL) }
+            } else {
+                remember(uid, stored) {
+                    // Пока данные не догрузились, сохраняем uid из маршрута: сохранение
+                    // обновит существующую запись, а не создаст дубликат с новым uid.
+                    stored ?: WeatherObservation(text = "", intensity = Intensity.NORMAL, uid = uid)
+                }
             }
             // Результат экрана ColorPicker приходит через savedStateHandle этой записи.
             val pickedColor by entry.savedStateHandle
@@ -102,7 +118,7 @@ fun WeatherLogNavHost(
                     navController.navigate(Routes.colorPicker(current)) { launchSingleTop = true }
                 },
                 onSave = {
-                    store.dispatch(ListAction.Save(it))
+                    viewModel.dispatch(ListAction.Save(it))
                     navController.popBackStack()
                 },
                 onClose = { navController.popBackStack() },

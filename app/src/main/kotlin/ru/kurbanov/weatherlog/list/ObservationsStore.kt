@@ -2,66 +2,184 @@ package ru.kurbanov.weatherlog.list
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import ru.kurbanov.weatherlog.data.ObservationsRepository
+import ru.kurbanov.weatherlog.data.weather.CurrentWeather
+import ru.kurbanov.weatherlog.data.weather.LocationProvider
+import ru.kurbanov.weatherlog.data.weather.WeatherService
+import ru.kurbanov.weatherlog.data.weather.isLikelyDefaultLocation
 
 /**
  * Контур однонаправленного потока для главного экрана:
  *
  *   представление --Action--> [dispatch] --reduce--> State --> представление
- *                                 |
- *                                 +--> сервис --новое Action--> [dispatch]
+ *                                 |                    ^
+ *                                 |                    +-- ItemsChanged <-- Flow репозитория
+ *                                 +--> репозиторий --новое Action--> [dispatch]
  *
- * Все изменения состояния идут через [dispatch] и [reduce]. Побочные эффекты (поход в
- * хранилище) запускаются здесь же, а их результат возвращается новым действием.
+ * Побочные эффекты (поход в репозиторий) запускаются здесь, их результат возвращается
+ * новым действием. Одноразовые события (ошибки, запрос «Отменить» и запрос геолокации)
+ * уходят в [events].
  */
 class ObservationsStore(
-    private val service: ObservationsService,
+    private val repository: ObservationsRepository,
+    private val weatherService: WeatherService,
+    private val locationProvider: LocationProvider,
     private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow(ListState())
     val state: StateFlow<ListState> = _state.asStateFlow()
 
+    private val _events = Channel<UiEvent>(Channel.BUFFERED)
+    val events: Flow<UiEvent> = _events.receiveAsFlow()
+
     init {
+        scope.launch {
+            repository.observeObservations().collect { dispatch(ListAction.ItemsChanged(it)) }
+        }
         dispatch(ListAction.Refresh)
     }
 
     fun dispatch(action: ListAction) {
-        val previous = _state.getAndUpdate { reduce(it, action) }
-        perform(action, previous, reduce(previous, action))
+        // CAS-цикл: reduce и perform относятся к одному и тому же переходу состояния,
+        // даже если dispatch вызван одновременно из UI и из корутин эффектов.
+        while (true) {
+            val previous = _state.value
+            val next = reduce(previous, action)
+            if (_state.compareAndSet(previous, next)) {
+                perform(action, previous, next)
+                return
+            }
+        }
     }
 
     // Без ветки else — как и в reduce: новое действие нельзя забыть обработать.
     private fun perform(action: ListAction, previous: ListState, current: ListState) {
         when (action) {
-            ListAction.Refresh -> launchEffect { service.load(current.latestRequestId) }
-            is ListAction.Save -> launchEffect { service.save(action.item) }
-            is ListAction.Delete -> launchEffect { service.delete(action.uid) }
+            ListAction.Refresh -> {
+                val requestId = current.latestRequestId
+                launchEffect(requestId) {
+                    repository.refreshFromBackend()
+                    ListAction.RefreshFinished(requestId)
+                }
+            }
+            ListAction.FetchWeather -> {
+                if (!previous.isLoadingWeather) {
+                    if (locationProvider.hasLocationPermission()) {
+                        launchLocationWeatherEffect()
+                    } else {
+                        launchIpWeatherEffect()
+                    }
+                }
+            }
+            is ListAction.LocationPermissionResult -> {
+                if (action.granted) {
+                    launchLocationWeatherEffect()
+                } else {
+                    // Пользователь не дал геолокацию — сохраняем погоду, полученную по IP.
+                    previous.pendingWeather?.let { launchSaveWeatherEffect(it) }
+                }
+            }
+            is ListAction.WeatherFetched -> {
+                if (!action.locationResolved && action.weather.isLikelyDefaultLocation()) {
+                    // Яндекс отдал Москву по умолчанию — просим геолокацию и повторим запрос.
+                    _events.trySend(UiEvent.RequestLocationPermission)
+                } else {
+                    launchSaveWeatherEffect(action.weather)
+                }
+            }
+            is ListAction.WeatherFailed -> _events.trySend(UiEvent.ShowMessage(action.message))
+            is ListAction.Save -> launchEffect {
+                repository.save(action.item)
+                ListAction.Persisted
+            }
+            is ListAction.Delete -> {
+                if (previous.items.any { it.uid == action.uid }) {
+                    // Одноразовое событие: снекбар «Отменить» не переживает уход с экрана
+                    // и не показывается заново при возврате.
+                    _events.trySend(UiEvent.ShowUndo)
+                    launchEffect {
+                        repository.delete(action.uid)
+                        ListAction.Persisted
+                    }
+                }
+            }
             ListAction.UndoDelete -> previous.pendingUndo?.let { deleted ->
-                launchEffect { service.restore(deleted.item, deleted.index) }
+                launchEffect {
+                    repository.restore(deleted.item, deleted.index)
+                    ListAction.Persisted
+                }
+            }
+            is ListAction.Failed -> {
+                // Ошибка устаревшего обновления не показывается: актуален ответ нового запроса.
+                val isStaleRefresh = action.requestId != null && action.requestId < current.latestRequestId
+                if (!isStaleRefresh) _events.trySend(UiEvent.ShowMessage(action.message))
             }
             ListAction.UndoExpired,
-            ListAction.ErrorShown,
-            is ListAction.Loaded,
+            is ListAction.ItemsChanged,
+            is ListAction.RefreshFinished,
             ListAction.Persisted,
-            is ListAction.Failed,
             -> Unit
         }
     }
 
-    private fun launchEffect(effect: suspend () -> ListAction) {
+    private fun launchEffect(requestId: Int? = null, effect: suspend () -> ListAction) {
         scope.launch {
             val result = try {
                 effect()
             } catch (e: CancellationException) {
                 throw e // отмена корутины — не ошибка, не глотаем
             } catch (e: Exception) {
-                ListAction.Failed(e.message ?: "Неизвестная ошибка")
+                ListAction.Failed(e.message ?: "Неизвестная ошибка", requestId)
             }
             dispatch(result)
+        }
+    }
+
+    private fun launchIpWeatherEffect() {
+        scope.launch {
+            val result = try {
+                ListAction.WeatherFetched(
+                    weather = weatherService.fetchCurrentWeather(coordinates = null),
+                    locationResolved = false,
+                )
+            } catch (e: CancellationException) {
+                throw e // отмена корутины — не ошибка, не глотаем
+            } catch (e: Exception) {
+                ListAction.WeatherFailed(e.message ?: "Не удалось получить погоду")
+            }
+            dispatch(result)
+        }
+    }
+
+    private fun launchLocationWeatherEffect() {
+        scope.launch {
+            val result = try {
+                val coordinates = locationProvider.getCoordinates()
+                ListAction.WeatherFetched(
+                    weather = weatherService.fetchCurrentWeather(coordinates),
+                    locationResolved = true,
+                )
+            } catch (e: CancellationException) {
+                throw e // отмена корутины — не ошибка, не глотаем
+            } catch (e: Exception) {
+                ListAction.WeatherFailed(e.message ?: "Не удалось получить погоду")
+            }
+            dispatch(result)
+        }
+    }
+
+    private fun launchSaveWeatherEffect(weather: CurrentWeather) {
+        launchEffect {
+            repository.save(weather.toObservation())
+            _events.trySend(UiEvent.ShowMessage("Добавлено наблюдение: ${weather.summary}"))
+            ListAction.Persisted
         }
     }
 }

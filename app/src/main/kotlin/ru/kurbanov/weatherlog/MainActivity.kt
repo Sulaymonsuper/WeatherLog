@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             WeatherLogTheme {
-                WeatherLogNavHost(store = graph.observationsStore)
+                WeatherLogNavHost(viewModelFactory = graph.viewModelFactory)
             }
         }
     }

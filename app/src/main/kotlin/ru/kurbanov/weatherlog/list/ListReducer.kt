@@ -1,70 +1,67 @@
 package ru.kurbanov.weatherlog.list
 
-import ru.kurbanov.weatherlog.domain.WeatherObservation
+import ru.kurbanov.weatherlog.data.weather.isLikelyDefaultLocation
 
 /**
  * Исполнитель действий: по состоянию и действию вычисляет новое состояние.
  *
- * Чистая функция — без побочных эффектов, без Android и без хранилища, поэтому она
- * тестируется обычным unit-тестом. Работа с хранилищем (побочные эффекты) происходит
- * в [ObservationsStore] и сервисе.
+ * Чистая функция — без побочных эффектов, без Android, хранилища и корутин, поэтому она
+ * тестируется обычным unit-тестом. Единственный источник данных — Flow репозитория: список
+ * приходит действием [ListAction.ItemsChanged], команды список сами не меняют.
  *
- * В `when` нет ветки `else`: при добавлении нового действия компилятор укажет,
- * где оно не обработано.
+ * В `when` нет ветки `else`: новое действие нельзя забыть обработать.
  */
 fun reduce(state: ListState, action: ListAction): ListState = when (action) {
     ListAction.Refresh ->
         state.copy(isLoading = true, latestRequestId = state.latestRequestId + 1)
 
-    is ListAction.Save ->
-        state.copy(items = state.items.upserted(action.item))
+    ListAction.FetchWeather ->
+        if (state.isLoadingWeather) {
+            state
+        } else {
+            state.copy(isLoadingWeather = true, pendingWeather = null)
+        }
+
+    is ListAction.LocationPermissionResult ->
+        if (action.granted) {
+            state.copy(isLoadingWeather = true)
+        } else {
+            state.copy(isLoadingWeather = false, pendingWeather = null)
+        }
+
+    is ListAction.Save -> state
 
     is ListAction.Delete -> {
         val index = state.items.indexOfFirst { it.uid == action.uid }
-        if (index < 0) {
-            state
-        } else {
-            state.copy(
-                items = state.items.filterIndexed { i, _ -> i != index },
-                pendingUndo = DeletedItem(state.items[index], index),
-            )
-        }
+        if (index < 0) state else state.copy(pendingUndo = DeletedItem(state.items[index], index))
     }
 
-    ListAction.UndoDelete -> {
-        val deleted = state.pendingUndo
-        if (deleted == null) {
-            state
-        } else {
-            state.copy(items = state.items.inserted(deleted.item, deleted.index), pendingUndo = null)
-        }
-    }
+    ListAction.UndoDelete, ListAction.UndoExpired -> state.copy(pendingUndo = null)
 
-    ListAction.UndoExpired -> state.copy(pendingUndo = null)
+    is ListAction.ItemsChanged -> state.copy(items = action.items)
 
-    ListAction.ErrorShown -> state.copy(error = null)
-
-    // Защита от гонки: ответ на более старый запрос, чем последний отправленный, игнорируется.
-    is ListAction.Loaded ->
-        if (action.requestId < state.latestRequestId) {
-            state
-        } else {
-            state.copy(items = action.items, isLoading = false)
-        }
+    // Защита от гонки: окончание более старого обновления не гасит индикатор нового.
+    is ListAction.RefreshFinished ->
+        if (action.requestId < state.latestRequestId) state else state.copy(isLoading = false)
 
     ListAction.Persisted -> state
 
-    is ListAction.Failed -> state.copy(error = action.message, isLoading = false)
-}
+    is ListAction.WeatherFetched ->
+        if (!action.locationResolved && action.weather.isLikelyDefaultLocation()) {
+            state.copy(isLoadingWeather = false, pendingWeather = action.weather)
+        } else {
+            state.copy(isLoadingWeather = false, pendingWeather = null)
+        }
 
-private fun List<WeatherObservation>.upserted(item: WeatherObservation): List<WeatherObservation> {
-    val index = indexOfFirst { it.uid == item.uid }
-    return if (index >= 0) {
-        toMutableList().also { it[index] = item }
-    } else {
-        this + item
-    }
-}
+    is ListAction.WeatherFailed ->
+        state.copy(isLoadingWeather = false, pendingWeather = null)
 
-private fun List<WeatherObservation>.inserted(item: WeatherObservation, index: Int): List<WeatherObservation> =
-    toMutableList().also { it.add(index.coerceIn(0, it.size), item) }
+    // Ошибка команды (requestId == null) не трогает индикатор обновления; ошибка
+    // устаревшего обновления не должна гасить индикатор более нового запроса.
+    is ListAction.Failed ->
+        if (action.requestId != null && action.requestId >= state.latestRequestId) {
+            state.copy(isLoading = false)
+        } else {
+            state
+        }
+}

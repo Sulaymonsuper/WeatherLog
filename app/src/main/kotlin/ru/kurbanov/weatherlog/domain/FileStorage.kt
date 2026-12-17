@@ -51,6 +51,12 @@ class FileStorage(private val file: File) {
         log.debug("insert: uid={}, index={}", item.uid, index)
     }
 
+    /** Очищает содержимое в памяти; файл меняется только после [save]. */
+    fun clear() {
+        _items.clear()
+        log.debug("clear")
+    }
+
     /** @return true, если дело было найдено и удалено. */
     fun remove(uid: String): Boolean {
         val removed = _items.removeAll { it.uid == uid }

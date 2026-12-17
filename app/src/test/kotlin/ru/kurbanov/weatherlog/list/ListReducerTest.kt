@@ -1,17 +1,18 @@
 package ru.kurbanov.weatherlog.list
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
+import ru.kurbanov.weatherlog.data.weather.CurrentWeather
 import ru.kurbanov.weatherlog.domain.Intensity
 import ru.kurbanov.weatherlog.domain.WeatherObservation
 
-/** Тесты исполнителя действий: без Android, без хранилища, без корутин. */
+/** Тесты исполнителя действий: без Android, хранилища и корутин. */
 class ListReducerTest {
 
-    private fun obs(uid: String, text: String = "text $uid") =
-        WeatherObservation(text, Intensity.NORMAL, uid = uid)
+    private fun obs(uid: String) = WeatherObservation("text $uid", Intensity.NORMAL, uid = uid)
 
     private val a = obs("a")
     private val b = obs("b")
@@ -25,35 +26,35 @@ class ListReducerTest {
     }
 
     @Test
-    fun `loaded with current request id replaces items`() {
+    fun `refresh finished for current request stops loading`() {
         val start = ListState(isLoading = true, latestRequestId = 2)
-        val state = reduce(start, ListAction.Loaded(requestId = 2, items = listOf(a, b)))
+        assertEquals(false, reduce(start, ListAction.RefreshFinished(2)).isLoading)
+    }
+
+    @Test
+    fun `refresh finished for stale request is ignored`() {
+        val start = ListState(isLoading = true, latestRequestId = 2)
+        assertSame(start, reduce(start, ListAction.RefreshFinished(1)))
+    }
+
+    @Test
+    fun `items changed replaces the list`() {
+        val state = reduce(ListState(items = listOf(c)), ListAction.ItemsChanged(listOf(a, b)))
         assertEquals(listOf(a, b), state.items)
-        assertEquals(false, state.isLoading)
     }
 
     @Test
-    fun `loaded with stale request id is ignored`() {
-        val start = ListState(items = listOf(c), isLoading = true, latestRequestId = 2)
-        val state = reduce(start, ListAction.Loaded(requestId = 1, items = listOf(a, b)))
-        assertSame(start, state)
+    fun `save does not touch the list - it arrives through the repository flow`() {
+        val start = ListState(items = listOf(a))
+        assertSame(start, reduce(start, ListAction.Save(b)))
     }
 
     @Test
-    fun `save appends new item and replaces existing by uid`() {
-        val s1 = reduce(ListState(items = listOf(a)), ListAction.Save(b))
-        assertEquals(listOf(a, b), s1.items)
-
-        val changed = a.copy(text = "changed")
-        val s2 = reduce(s1, ListAction.Save(changed))
-        assertEquals(listOf(changed, b), s2.items)
-    }
-
-    @Test
-    fun `delete removes item and remembers it for undo`() {
-        val state = reduce(ListState(items = listOf(a, b, c)), ListAction.Delete("b"))
-        assertEquals(listOf(a, c), state.items)
+    fun `delete remembers item and position for undo`() {
+        val start = ListState(items = listOf(a, b, c))
+        val state = reduce(start, ListAction.Delete("b"))
         assertEquals(DeletedItem(b, 1), state.pendingUndo)
+        assertEquals(start.items, state.items)
     }
 
     @Test
@@ -63,38 +64,94 @@ class ListReducerTest {
     }
 
     @Test
-    fun `undo puts item back at its old position`() {
-        val deleted = reduce(ListState(items = listOf(a, b, c)), ListAction.Delete("b"))
-        val restored = reduce(deleted, ListAction.UndoDelete)
-        assertEquals(listOf(a, b, c), restored.items)
-        assertNull(restored.pendingUndo)
+    fun `undo and undo expired clear the pending deletion`() {
+        val pending = ListState(pendingUndo = DeletedItem(a, 0))
+        assertNull(reduce(pending, ListAction.UndoDelete).pendingUndo)
+        assertNull(reduce(pending, ListAction.UndoExpired).pendingUndo)
     }
 
     @Test
-    fun `undo without pending deletion changes nothing`() {
-        val start = ListState(items = listOf(a))
-        assertSame(start, reduce(start, ListAction.UndoDelete))
+    fun `refresh failure with current request stops loading`() {
+        val start = ListState(isLoading = true, latestRequestId = 2)
+        assertEquals(false, reduce(start, ListAction.Failed("boom", requestId = 2)).isLoading)
     }
 
     @Test
-    fun `undo expired makes deletion final`() {
-        val deleted = reduce(ListState(items = listOf(a, b)), ListAction.Delete("a"))
-        val state = reduce(deleted, ListAction.UndoExpired)
-        assertNull(state.pendingUndo)
-        assertEquals(listOf(b), state.items)
+    fun `failure of a stale refresh is ignored`() {
+        val start = ListState(isLoading = true, latestRequestId = 2)
+        assertSame(start, reduce(start, ListAction.Failed("boom", requestId = 1)))
     }
 
     @Test
-    fun `failure stores message and stops loading, error shown clears it`() {
-        val failed = reduce(ListState(isLoading = true), ListAction.Failed("boom"))
-        assertEquals("boom", failed.error)
-        assertEquals(false, failed.isLoading)
-        assertNull(reduce(failed, ListAction.ErrorShown).error)
+    fun `command failure does not touch loading`() {
+        val start = ListState(isLoading = true, latestRequestId = 2)
+        assertSame(start, reduce(start, ListAction.Failed("boom")))
     }
 
     @Test
     fun `persisted does not change state`() {
         val start = ListState(items = listOf(a))
         assertSame(start, reduce(start, ListAction.Persisted))
+    }
+
+    @Test
+    fun `fetch weather sets loading and ignores repeated tap`() {
+        val loading = reduce(ListState(), ListAction.FetchWeather)
+        assertEquals(true, loading.isLoadingWeather)
+        assertSame(loading, reduce(loading, ListAction.FetchWeather))
+    }
+
+    @Test
+    fun `weather result clears weather loading`() {
+        val loading = ListState(isLoadingWeather = true)
+        val weather = CurrentWeather(7, "Небольшой дождь", Intensity.MILD, "Казань")
+        assertFalse(
+            reduce(loading, ListAction.WeatherFetched(weather, locationResolved = false)).isLoadingWeather,
+        )
+        assertFalse(reduce(loading, ListAction.WeatherFailed("boom")).isLoadingWeather)
+    }
+
+    @Test
+    fun `default city weather waits for location permission`() {
+        val weather = CurrentWeather(7, "Небольшой дождь", Intensity.MILD, "Москва")
+        val state = reduce(
+            ListState(isLoadingWeather = true),
+            ListAction.WeatherFetched(weather, locationResolved = false),
+        )
+        assertFalse(state.isLoadingWeather)
+        assertEquals(weather, state.pendingWeather)
+    }
+
+    @Test
+    fun `weather fetched by coordinates is saved without waiting`() {
+        val weather = CurrentWeather(7, "Небольшой дождь", Intensity.MILD, "Москва")
+        val state = reduce(
+            ListState(isLoadingWeather = true),
+            ListAction.WeatherFetched(weather, locationResolved = true),
+        )
+        assertFalse(state.isLoadingWeather)
+        assertNull(state.pendingWeather)
+    }
+
+    @Test
+    fun `granted location permission starts loading and keeps pending weather`() {
+        val weather = CurrentWeather(7, "Небольшой дождь", Intensity.MILD, "Москва")
+        val state = reduce(
+            ListState(pendingWeather = weather),
+            ListAction.LocationPermissionResult(granted = true),
+        )
+        assertEquals(true, state.isLoadingWeather)
+        assertEquals(weather, state.pendingWeather)
+    }
+
+    @Test
+    fun `denied location permission clears pending weather`() {
+        val weather = CurrentWeather(7, "Небольшой дождь", Intensity.MILD, "Москва")
+        val state = reduce(
+            ListState(isLoadingWeather = true, pendingWeather = weather),
+            ListAction.LocationPermissionResult(granted = false),
+        )
+        assertFalse(state.isLoadingWeather)
+        assertNull(state.pendingWeather)
     }
 }

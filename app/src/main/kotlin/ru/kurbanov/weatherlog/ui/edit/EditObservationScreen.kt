@@ -240,13 +240,26 @@ fun EditObservationContent(
     }
 }
 
-/** Поле описания: растёт по мере ввода, но не ниже минимальной высоты. */
+/** Максимальная длина описания — защита от бесконечно длинного текста. */
+private const val MAX_DESCRIPTION_LENGTH = 2000
+
+/** Максимум видимых строк в поле описания; остальное прокручивается внутри поля. */
+private const val MAX_LINES = 8
+
+/**
+ * Поле описания: растёт по мере ввода, но не ниже минимальной высоты.
+ * Высота ограничена [MAX_LINES] строками: дальше текст прокручивается внутри поля,
+ * а не растягивает карточку и экран бесконечно. Длина ограничена [MAX_DESCRIPTION_LENGTH].
+ */
 @Composable
 private fun ObservationTextField(text: String, onTextChange: (String) -> Unit) {
     OutlinedTextField(
         value = text,
-        onValueChange = onTextChange,
+        onValueChange = { onTextChange(it.take(MAX_DESCRIPTION_LENGTH)) },
         label = { Text("Описание наблюдения") },
+        supportingText = { Text("${text.length}/$MAX_DESCRIPTION_LENGTH") },
+        minLines = 4,
+        maxLines = MAX_LINES,
         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
     )
 }
