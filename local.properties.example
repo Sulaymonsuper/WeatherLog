@@ -1,0 +1,5 @@
+# Скопируйте этот файл в local.properties (он в .gitignore и в git не попадает)
+# и подставьте свой токен. Android Studio сама допишет сюда sdk.dir.
+backend.token=PUT_YOUR_TOKEN_HERE
+# Client ID приложения из OAuth-консоли Яндекса (не секрет; можно переопределить здесь)
+yandex.client.id=5f5f4f3687f44b4db77d46df53e7c92c

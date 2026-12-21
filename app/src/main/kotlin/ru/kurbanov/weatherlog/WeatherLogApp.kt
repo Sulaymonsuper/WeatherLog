@@ -1,6 +1,7 @@
 package ru.kurbanov.weatherlog
 
 import android.app.Application
+import android.provider.Settings
 import ru.kurbanov.weatherlog.di.AppGraph
 
 class WeatherLogApp : Application() {
@@ -10,6 +11,8 @@ class WeatherLogApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        graph = AppGraph(this)
+        // Идентификатор устройства для поля last_updated_by.
+        val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+        graph = AppGraph(this, deviceId = "android-$androidId")
     }
 }

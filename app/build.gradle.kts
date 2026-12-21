@@ -1,8 +1,22 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Токен бэкенда лежит в local.properties (файл в .gitignore, в репозиторий не попадает):
+//   backend.token=<ваш токен>
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val backendToken: String = localProperties.getProperty("backend.token", "").trim()
+val yandexClientId: String = localProperties.getProperty(
+    "yandex.client.id",
+    "5f5f4f3687f44b4db77d46df53e7c92c",
+).trim()
 
 android {
     namespace = "ru.kurbanov.weatherlog"
@@ -14,6 +28,10 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+
+        buildConfigField("String", "BACKEND_URL", "\"https://hive.mrdekk.ru/todo/\"")
+        buildConfigField("String", "BACKEND_TOKEN", "\"$backendToken\"")
+        manifestPlaceholders["YANDEX_CLIENT_ID"] = yandexClientId
     }
 
     buildTypes {
@@ -30,6 +48,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -49,6 +68,12 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.gson)
+    implementation(libs.okhttp)
+    implementation(libs.okhttp.logging)
+    implementation(libs.gson)
+    implementation(libs.yandex.auth)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
@@ -63,5 +88,6 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.org.json)
 }

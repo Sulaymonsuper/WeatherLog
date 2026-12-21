@@ -29,6 +29,9 @@ data class WeatherObservation(
     val isVerified: Boolean = false,
     // по-настоящему необязательное
     val nextCheckAt: Instant? = null,
+    // служебные поля синхронизации (Unix-время, секунды; 0 — ещё не проставлено)
+    val createdAt: Long = 0L,
+    val changedAt: Long = 0L,
 ) {
     // Пустой companion нужен, чтобы расширение parse() вызывалось как
     // WeatherObservation.parse(json) — «статически», по имени типа.

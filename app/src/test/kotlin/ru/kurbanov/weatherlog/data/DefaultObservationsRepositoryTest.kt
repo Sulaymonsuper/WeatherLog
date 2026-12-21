@@ -1,14 +1,16 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package ru.kurbanov.weatherlog.data
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import ru.kurbanov.weatherlog.domain.Intensity
 import ru.kurbanov.weatherlog.domain.WeatherObservation
-import java.io.IOException
 
 class DefaultObservationsRepositoryTest {
 
@@ -24,104 +26,130 @@ class DefaultObservationsRepositoryTest {
         override suspend fun delete(uid: String) { stored = stored.filterNot { it.uid == uid } }
     }
 
-    private class FakeBackend(
-        var failPush: Boolean = false,
-        val remote: List<WeatherObservation> = emptyList(),
-    ) : ObservationsBackend {
-        val pushed = mutableListOf<String>()
-        val deleted = mutableListOf<String>()
-        override suspend fun fetchAll() = remote
-        override suspend fun push(items: List<WeatherObservation>) {
-            pushed += items.map { it.uid }
-            if (failPush) throw IOException("offline")
+    private class InMemoryOpsStore : PendingOperationsStore {
+        override suspend fun load(): List<PendingOperation> = emptyList()
+        override suspend fun save(operations: List<PendingOperation>) = Unit
+    }
+
+    private class FakeBackend : ObservationsBackend {
+        val upserts = mutableListOf<WeatherObservation>()
+        val deletes = mutableListOf<String>()
+        val syncs = mutableListOf<List<WeatherObservation>>()
+        var syncResult: (List<WeatherObservation>) -> List<WeatherObservation> = { it }
+        var syncGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun sync(local: List<WeatherObservation>): List<WeatherObservation> {
+            syncs += local
+            syncGate?.await()
+            return syncResult(local)
         }
-        override suspend fun delete(uid: String) { deleted += uid }
+
+        override suspend fun upsert(item: WeatherObservation) { upserts += item }
+        override suspend fun delete(uid: String) { deletes += uid }
+    }
+
+    private class Fixture(scope: kotlinx.coroutines.CoroutineScope, initial: List<WeatherObservation> = emptyList()) {
+        val cache = InMemoryCache(initial)
+        val backend = FakeBackend()
+        var now = 1_000L
+        val repository = DefaultObservationsRepository(
+            cache = cache,
+            backend = backend,
+            queue = SyncQueue(InMemoryOpsStore(), scope, listOf(100L)),
+            nowSeconds = { now },
+        )
     }
 
     @Test
     fun `observe emits the cache content first`() = runTest {
-        val repo = DefaultObservationsRepository(InMemoryCache(listOf(obs("1"))), FakeBackend())
-        assertEquals(listOf(obs("1")), repo.observeObservations().first())
+        val f = Fixture(backgroundScope, listOf(obs("1")))
+        assertEquals(listOf(obs("1")), f.repository.observeObservations().first())
     }
 
     @Test
-    fun `save updates cache and flow and pushes to backend`() = runTest {
-        val cache = InMemoryCache()
-        val backend = FakeBackend()
-        val repo = DefaultObservationsRepository(cache, backend)
+    fun `save stamps timestamps, updates cache and flow and sends the item to the backend`() = runTest {
+        val f = Fixture(backgroundScope)
 
-        repo.save(obs("1"))
+        f.repository.save(obs("1"))
+        runCurrent()
 
-        assertEquals(listOf(obs("1")), cache.stored)
-        assertEquals(listOf(obs("1")), repo.observeObservations().first())
-        assertEquals(listOf("1"), backend.pushed)
+        val expected = obs("1").copy(createdAt = 1_000L, changedAt = 1_000L)
+        assertEquals(listOf(expected), f.cache.stored)
+        assertEquals(listOf(expected), f.repository.observeObservations().first())
+        assertEquals(listOf(expected), f.backend.upserts)
     }
 
     @Test
-    fun `network failure keeps local data and still throws`() = runTest {
-        val cache = InMemoryCache()
-        val repo = DefaultObservationsRepository(cache, FakeBackend(failPush = true))
+    fun `editing keeps created_at and moves changed_at strictly forward`() = runTest {
+        val f = Fixture(backgroundScope)
+        f.repository.save(obs("1"))
 
-        var thrown: IOException? = null
-        try {
-            repo.save(obs("1"))
-        } catch (e: IOException) {
-            thrown = e
-        }
+        f.repository.save(obs("1", "edited")) // то же «сейчас» — changed_at всё равно должен вырасти
+        runCurrent()
 
-        assertNotNull(thrown)
-        assertEquals(listOf(obs("1")), cache.stored)
-        assertEquals(listOf(obs("1")), repo.observeObservations().first())
+        val saved = f.cache.stored.single()
+        assertEquals("edited", saved.text)
+        assertEquals(1_000L, saved.createdAt)
+        assertEquals(1_001L, saved.changedAt)
     }
 
     @Test
-    fun `delete removes from cache and flow and notifies backend`() = runTest {
-        val cache = InMemoryCache(listOf(obs("1"), obs("2")))
-        val backend = FakeBackend()
-        val repo = DefaultObservationsRepository(cache, backend)
+    fun `delete removes from cache and flow and sends a delete to the backend`() = runTest {
+        val f = Fixture(backgroundScope, listOf(obs("1"), obs("2")))
 
-        repo.delete("1")
+        f.repository.delete("1")
+        runCurrent()
 
-        assertEquals(listOf(obs("2")), cache.stored)
-        assertEquals(listOf(obs("2")), repo.observeObservations().first())
-        assertEquals(listOf("1"), backend.deleted)
+        assertEquals(listOf(obs("2")), f.cache.stored)
+        assertEquals(listOf(obs("2")), f.repository.observeObservations().first())
+        assertEquals(listOf("1"), f.backend.deletes)
     }
 
     @Test
-    fun `restore puts the item back at its position`() = runTest {
-        val cache = InMemoryCache(listOf(obs("1"), obs("3")))
-        val repo = DefaultObservationsRepository(cache, FakeBackend())
+    fun `restore puts the item back at its position and uploads it`() = runTest {
+        val f = Fixture(backgroundScope, listOf(obs("1"), obs("3")))
 
-        repo.restore(obs("2"), 1)
+        f.repository.restore(obs("2"), 1)
+        runCurrent()
 
-        assertEquals(listOf(obs("1"), obs("2"), obs("3")), cache.stored)
+        assertEquals(listOf("1", "2", "3"), f.cache.stored.map { it.uid })
+        assertEquals(listOf("2"), f.backend.upserts.map { it.uid })
     }
 
     @Test
-    fun `refresh merges remote items into the cache and keeps local ones`() = runTest {
-        val cache = InMemoryCache(listOf(obs("1"), obs("2", "old")))
-        val backend = FakeBackend(remote = listOf(obs("2", "new"), obs("3")))
-        val repo = DefaultObservationsRepository(cache, backend)
+    fun `refresh syncs and trusts the server answer`() = runTest {
+        val f = Fixture(backgroundScope, listOf(obs("1", "old"), obs("2")))
+        f.backend.syncResult = { listOf(obs("1", "from server"), obs("9")) } // 2 сервер удалил, 9 пришёл с другого устройства
 
-        repo.refreshFromBackend()
+        f.repository.refreshFromBackend()
+        runCurrent()
 
-        assertEquals(listOf(obs("1"), obs("2", "new"), obs("3")), cache.stored)
+        assertEquals(listOf(obs("1", "old"), obs("2")), f.backend.syncs.single())
+        assertEquals(listOf(obs("1", "from server"), obs("9")), f.repository.observeObservations().first())
+        assertEquals(listOf(obs("1", "from server"), obs("9")), f.cache.stored)
     }
 
     @Test
-    fun `refresh with empty answer changes nothing`() = runTest {
-        val cache = InMemoryCache(listOf(obs("1")))
-        val repo = DefaultObservationsRepository(cache, FakeBackend())
+    fun `edit made during a sync is not lost and goes to the server afterwards`() = runTest {
+        val f = Fixture(backgroundScope, listOf(obs("a", "v1")))
+        val gate = CompletableDeferred<Unit>()
+        f.backend.syncGate = gate
+        f.backend.syncResult = { listOf(obs("a", "server version")) }
 
-        repo.refreshFromBackend()
+        f.repository.refreshFromBackend()
+        runCurrent() // sync начался и ждёт ответа сервера
+        f.repository.save(obs("a", "v2")) // правка во время запроса
+        gate.complete(Unit)
+        runCurrent()
 
-        assertEquals(listOf(obs("1")), cache.stored)
+        assertEquals("v2", f.repository.observeObservations().first().single().text)
+        assertEquals(listOf("v2"), f.backend.upserts.map { it.text })
     }
 
     @Test
     fun `get observation reads a single item from the cache`() = runTest {
-        val repo = DefaultObservationsRepository(InMemoryCache(listOf(obs("1"))), FakeBackend())
-        assertEquals(obs("1"), repo.getObservation("1"))
-        assertNull(repo.getObservation("nope"))
+        val f = Fixture(backgroundScope, listOf(obs("1")))
+        assertEquals(obs("1"), f.repository.getObservation("1"))
+        assertNull(f.repository.getObservation("nope"))
     }
 }

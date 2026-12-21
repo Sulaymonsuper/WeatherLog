@@ -24,10 +24,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -48,16 +51,24 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.yandex.authsdk.YandexAuthLoginOptions
+import com.yandex.authsdk.YandexAuthOptions
+import com.yandex.authsdk.YandexAuthResult
+import com.yandex.authsdk.YandexAuthSdk
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -78,6 +89,7 @@ import java.time.Instant
  *
  * - тап по элементу — [onItemClick] (передаём только uid, не объект целиком);
  * - «+» — [onAddClick]; «Погода» — запрос текущей погоды по сети ([ListAction.FetchWeather]);
+ * - иконка аккаунта → «Войти через Яндекс» (Yandex ID SDK) / «Выйти из Яндекса»;
  * - свайп влево открывает кнопку «Удалить»; после удаления показывается снекбар «Отменить»;
  * - ошибки слоя данных приходят потоком [events] и показываются снекбаром один раз.
  */
@@ -89,9 +101,34 @@ fun ObservationListScreen(
     onAction: (ListAction) -> Unit,
     onItemClick: (uid: String) -> Unit,
     onAddClick: () -> Unit,
+    isYandexLoggedIn: Boolean = false,
+    onYandexToken: (String) -> Unit = {},
+    onYandexLogout: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val yandexSdk = remember { YandexAuthSdk.create(YandexAuthOptions(context)) }
+    val showYandexMessage: (String) -> Unit = { message ->
+        coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+    }
+    val yandexAuthLauncher = rememberLauncherForActivityResult(
+        contract = yandexSdk.contract,
+    ) { result ->
+        when (result) {
+            is YandexAuthResult.Success -> {
+                onYandexToken(result.token.value)
+                showYandexMessage("Вход через Яндекс выполнен")
+            }
+            is YandexAuthResult.Failure -> {
+                val reason = result.exception.message ?: "ошибка авторизации"
+                showYandexMessage("Не удалось войти через Яндекс: $reason")
+            }
+            YandexAuthResult.Cancelled -> Unit
+        }
+    }
+    var yandexMenuExpanded by remember { mutableStateOf(false) }
 
     // Разрешение на геолокацию запрашиваем только если IP не дал точный город.
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -148,6 +185,34 @@ fun ObservationListScreen(
                     }
                     IconButton(onClick = { onAction(ListAction.Refresh) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Обновить")
+                    }
+                    Box {
+                        IconButton(onClick = { yandexMenuExpanded = true }) {
+                            Icon(Icons.Default.Person, contentDescription = "Аккаунт Яндекс")
+                        }
+                        DropdownMenu(
+                            expanded = yandexMenuExpanded,
+                            onDismissRequest = { yandexMenuExpanded = false },
+                        ) {
+                            if (isYandexLoggedIn) {
+                                DropdownMenuItem(
+                                    text = { Text("Выйти из Яндекса") },
+                                    onClick = {
+                                        yandexMenuExpanded = false
+                                        onYandexLogout()
+                                        showYandexMessage("Вы вышли из Яндекс-аккаунта")
+                                    },
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = { Text("Войти через Яндекс") },
+                                    onClick = {
+                                        yandexMenuExpanded = false
+                                        yandexAuthLauncher.launch(YandexAuthLoginOptions())
+                                    },
+                                )
+                            }
+                        }
                     }
                 },
             )

@@ -2,8 +2,10 @@
 
 package ru.kurbanov.weatherlog.list
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
@@ -35,6 +37,8 @@ class ObservationsStoreTest {
         private val saveError: IOException? = null,
     ) : ObservationsRepository {
         private val items = MutableStateFlow(initial)
+        val messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        override val syncMessages: Flow<String> = messages
         private var refreshCount = 0
         val calls = mutableListOf<String>()
 
@@ -315,5 +319,27 @@ class ObservationsStoreTest {
 
         assertEquals(listOf<WeatherCoordinates?>(coordinates), weather.requestedCoordinates)
         assertEquals("Погода: +2°C, ясно, Казань", store.state.value.items.single().text)
+    }
+
+    @Test
+    fun `sync problem from the repository becomes a one-time event`() = runTest {
+        val repo = FakeRepository()
+        val store = ObservationsStore(
+            repo,
+            FakeWeatherService(),
+            FakeLocationProvider(),
+            backgroundScope,
+        )
+        runCurrent()
+
+        val event = async { store.events.first() }
+        runCurrent()
+        repo.messages.emit("Нет связи с сервером. Повторю автоматически.")
+        runCurrent()
+
+        assertEquals(
+            UiEvent.ShowMessage("Нет связи с сервером. Повторю автоматически."),
+            event.await(),
+        )
     }
 }

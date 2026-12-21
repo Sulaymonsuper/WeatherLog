@@ -59,6 +59,7 @@ fun WeatherLogNavHost(
 ) {
     // ViewModel привязана к activity и общая для всех экранов графа; переживает поворот.
     val viewModel: ObservationsViewModel = viewModel(factory = viewModelFactory)
+    val yandexToken by viewModel.yandexToken.collectAsStateWithLifecycle()
 
     NavHost(
         navController = navController,
@@ -78,6 +79,9 @@ fun WeatherLogNavHost(
                 onAddClick = {
                     navController.navigate(Routes.edit()) { launchSingleTop = true }
                 },
+                isYandexLoggedIn = !yandexToken.isNullOrBlank(),
+                onYandexToken = viewModel::loginYandex,
+                onYandexLogout = viewModel::logoutYandex,
             )
         }
 

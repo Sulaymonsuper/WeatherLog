@@ -9,17 +9,28 @@ import kotlinx.coroutines.sync.withLock
 import ru.kurbanov.weatherlog.domain.WeatherObservation
 
 /**
- * Единственный источник правды для списка — кэш; в памяти держится его актуальная копия
- * в виде [MutableStateFlow] (null — кэш ещё не прочитан). Зависимости приходят через
- * конструктор. Работа с файлом и потоками — внутри кэша, поэтому репозиторий main-safe.
+ * Источник правды для экрана — кэш; в памяти держится его копия в виде [MutableStateFlow]
+ * (null — кэш ещё не прочитан). Все обращения к серверу идут через [queue]: операции
+ * выполняются строго по очереди, с повторами при ошибках. Зависимости приходят через
+ * конструктор.
+ *
+ * @param nowSeconds текущее Unix-время в секундах (для меток created_at / changed_at).
  */
 class DefaultObservationsRepository(
     private val cache: ObservationsCache,
     private val backend: ObservationsBackend,
+    private val queue: SyncQueue,
+    private val nowSeconds: () -> Long,
 ) : ObservationsRepository {
 
     private val mutex = Mutex()
     private val items = MutableStateFlow<List<WeatherObservation>?>(null)
+
+    override val syncMessages: Flow<String> = queue.problems
+
+    init {
+        queue.start { operation -> execute(operation) }
+    }
 
     override fun observeObservations(): Flow<List<WeatherObservation>> =
         items.onStart { ensureLoaded() }.filterNotNull()
@@ -31,12 +42,15 @@ class DefaultObservationsRepository(
         }
 
     override suspend fun save(item: WeatherObservation) {
-        mutex.withLock {
+        val stamped = mutex.withLock {
             loadLocked()
-            cache.save(item)
-            items.value = current().upserted(item)
+            val existing = current().firstOrNull { it.uid == item.uid }
+            val result = stamp(item, existing)
+            cache.save(result)
+            items.value = current().upserted(result)
+            result
         }
-        backend.push(listOf(item))
+        queue.enqueue(PendingOperation.Upsert(stamped.uid))
     }
 
     override suspend fun delete(uid: String) {
@@ -45,32 +59,69 @@ class DefaultObservationsRepository(
             cache.delete(uid)
             items.value = current().filterNot { it.uid == uid }
         }
-        backend.delete(uid)
+        queue.enqueue(PendingOperation.Delete(uid))
     }
 
     override suspend fun restore(item: WeatherObservation, index: Int) {
+        val stamped = stamp(item, existing = null)
         mutex.withLock {
             loadLocked()
-            val updated = current().inserted(item, index)
+            val updated = current().inserted(stamped, index)
             cache.saveAll(updated)
             items.value = updated
         }
-        backend.push(listOf(item))
+        queue.enqueue(PendingOperation.Upsert(stamped.uid))
+    }
+
+    override suspend fun refreshFromBackend() {
+        ensureLoaded()
+        queue.enqueue(PendingOperation.Sync)
+    }
+
+    // ---------- выполнение операций очереди ----------
+
+    private suspend fun execute(operation: PendingOperation) {
+        when (operation) {
+            is PendingOperation.Upsert -> {
+                // Берём актуальную версию из кэша; если наблюдение уже удалено — отправлять нечего.
+                val item = mutex.withLock {
+                    loadLocked()
+                    current().firstOrNull { it.uid == operation.uid }
+                } ?: return
+                backend.upsert(item)
+            }
+            is PendingOperation.Delete -> backend.delete(operation.uid)
+            PendingOperation.Sync -> sync()
+        }
     }
 
     /**
-     * Заглушка бэкенда данных не возвращает, а настоящий ответ сливается в кэш по uid:
-     * локальные наблюдения при этом не теряются.
+     * «Верим серверу»: отправляем локальный список, итог сервера заменяет локальный,
+     * но правки, сделанные за время запроса, не теряются ([mergeSyncResult]).
      */
-    override suspend fun refreshFromBackend() {
-        ensureLoaded()
-        val remote = backend.fetchAll()
-        if (remote.isEmpty()) return
-        mutex.withLock {
-            val merged = remote.fold(current()) { acc, item -> acc.upserted(item) }
-            cache.saveAll(merged)
-            items.value = merged
+    private suspend fun sync() {
+        val sent = mutex.withLock {
+            loadLocked()
+            current()
         }
+        val result = backend.sync(sent)
+        mutex.withLock {
+            val merged = mergeSyncResult(current(), sent, result)
+            if (merged != current()) {
+                cache.saveAll(merged)
+                items.value = merged
+            }
+        }
+    }
+
+    /** Проставляет метки времени; changed_at строго растёт, чтобы сервер не счёл правку «не новее». */
+    private fun stamp(item: WeatherObservation, existing: WeatherObservation?): WeatherObservation {
+        val now = nowSeconds()
+        val previousChange = existing?.changedAt ?: item.changedAt
+        val created = existing?.createdAt?.takeIf { it != 0L }
+            ?: item.createdAt.takeIf { it != 0L }
+            ?: now
+        return item.copy(createdAt = created, changedAt = maxOf(now, previousChange + 1))
     }
 
     private suspend fun ensureLoaded() = mutex.withLock { loadLocked() }

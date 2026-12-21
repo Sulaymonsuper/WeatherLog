@@ -25,7 +25,7 @@ import ru.kurbanov.weatherlog.data.weather.isLikelyDefaultLocation
  *
  * Побочные эффекты (поход в репозиторий) запускаются здесь, их результат возвращается
  * новым действием. Одноразовые события (ошибки, запрос «Отменить» и запрос геолокации)
- * уходят в [events].
+ * уходят в [events]. Проблемы фоновой синхронизации репозитория тоже становятся событиями.
  */
 class ObservationsStore(
     private val repository: ObservationsRepository,
@@ -42,6 +42,10 @@ class ObservationsStore(
     init {
         scope.launch {
             repository.observeObservations().collect { dispatch(ListAction.ItemsChanged(it)) }
+        }
+        // Проблемы фоновой синхронизации (нет связи, неверный токен) — тоже одноразовые события.
+        scope.launch {
+            repository.syncMessages.collect { dispatch(ListAction.Failed(it)) }
         }
         dispatch(ListAction.Refresh)
     }

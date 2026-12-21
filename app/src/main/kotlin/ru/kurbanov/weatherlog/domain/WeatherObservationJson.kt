@@ -14,12 +14,15 @@ private const val KEY_INTENSITY = "intensity"
 private const val KEY_COLOR = "color"
 private const val KEY_NEXT_CHECK_AT = "next_check_at"
 private const val KEY_IS_VERIFIED = "is_verified"
+private const val KEY_CREATED_AT = "created_at"
+private const val KEY_CHANGED_AT = "changed_at"
 
 /**
  * JSON-представление наблюдения. В JSON попадают только примитивы и строки:
  * - color — число (ARGB-Int), записывается только если цвет не белый;
  * - intensity — имя элемента enum, записывается только если не NORMAL;
- * - next_check_at — Unix-время в секундах, записывается только если задано.
+ * - next_check_at — Unix-время в секундах, записывается только если задано;
+ * - created_at / changed_at — служебные метки синхронизации, пишутся только если не 0.
  *
  * Отсутствие ключа означает «значение по умолчанию».
  */
@@ -31,6 +34,8 @@ val WeatherObservation.json: JSONObject
         if (color != Color.WHITE) put(KEY_COLOR, color)
         nextCheckAt?.let { put(KEY_NEXT_CHECK_AT, it.epochSecond) }
         put(KEY_IS_VERIFIED, isVerified)
+        if (createdAt != 0L) put(KEY_CREATED_AT, createdAt)
+        if (changedAt != 0L) put(KEY_CHANGED_AT, changedAt)
     }
 
 /**
@@ -81,6 +86,18 @@ fun WeatherObservation.Companion.parse(json: JSONObject): WeatherObservation? {
         else -> return null
     }
 
+    val createdAt = when (val raw = json.opt(KEY_CREATED_AT)) {
+        null -> 0L
+        is Number -> raw.toLong()
+        else -> return null
+    }
+
+    val changedAt = when (val raw = json.opt(KEY_CHANGED_AT)) {
+        null -> 0L
+        is Number -> raw.toLong()
+        else -> return null
+    }
+
     return WeatherObservation(
         text = text,
         intensity = intensity,
@@ -88,5 +105,7 @@ fun WeatherObservation.Companion.parse(json: JSONObject): WeatherObservation? {
         color = color,
         isVerified = isVerified,
         nextCheckAt = nextCheckAt,
+        createdAt = createdAt,
+        changedAt = changedAt,
     )
 }

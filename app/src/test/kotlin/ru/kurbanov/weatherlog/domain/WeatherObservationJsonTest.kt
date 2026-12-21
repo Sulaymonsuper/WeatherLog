@@ -19,6 +19,8 @@ class WeatherObservationJsonTest {
         color = 0xFF3366CC.toInt(),
         isVerified = true,
         nextCheckAt = Instant.ofEpochSecond(1_800_000_000),
+        createdAt = 1_700_000_000,
+        changedAt = 1_700_000_500,
     )
 
     @Test
@@ -38,6 +40,8 @@ class WeatherObservationJsonTest {
         assertFalse(json.has("color"))
         assertFalse(json.has("intensity"))
         assertFalse(json.has("next_check_at"))
+        assertFalse(json.has("created_at"))
+        assertFalse(json.has("changed_at"))
     }
 
     @Test
@@ -66,6 +70,8 @@ class WeatherObservationJsonTest {
             """{"text":"a","next_check_at":"soon"}""",
             """{"text":"a","next_check_at":9223372036854775807}""",
             """{"text":"a","is_verified":"yes"}""",
+            """{"text":"a","created_at":"yesterday"}""",
+            """{"text":"a","changed_at":true}""",
         ).forEach { raw ->
             assertNull(raw, WeatherObservation.parse(JSONObject(raw)))
         }
