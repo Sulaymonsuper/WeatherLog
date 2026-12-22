@@ -16,7 +16,7 @@ val localProperties = Properties().apply {
 val backendToken: String = localProperties.getProperty("backend.token", "").trim()
 val yandexClientId: String = localProperties.getProperty(
     "yandex.client.id",
-    "5f5f4f3687f44b4db77d46df53e7c92c",
+    "0d0970774e284fa8ba9ff70b6b06479a",
 ).trim()
 
 android {

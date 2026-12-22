@@ -130,8 +130,9 @@ backend.token=<ваш токен>
 
 **OAuth через Яндекс ID (усложнение 1).** В шапке списка иконка аккаунта:
 «Войти через Яндекс» запускает Yandex ID SDK, «Выйти из Яндекса» очищает токен.
-Client ID приложения: `5f5f4f3687f44b4db77d46df53e7c92c` (пакет `ru.kurbanov.weatherlog`,
-можно переопределить через `yandex.client.id` в `local.properties`).
+Client ID OAuth-приложения курса: `0d0970774e284fa8ba9ff70b6b06479a` —
+бэкенд проверяет токены, выписанные именно на это приложение (свой Client ID не подойдёт;
+при необходимости можно переопределить через `yandex.client.id` в `local.properties`).
 Полученный токен хранится в приватных SharedPreferences приложения (`data/auth/YandexTokenStore`).
 Перед сохранением токен проверяется через `login.yandex.ru/info` (`YandexUserInfoService`),
 а затем бэкенд проверяется запросом `GET /objects` с новым токеном (`checkAuth`). Только после

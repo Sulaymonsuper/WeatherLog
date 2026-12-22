@@ -66,20 +66,6 @@ class ObservationsViewModel(
                     return@withLock
                 }
 
-                if (!account.hasLoginInfo || !account.hasEmail) {
-                    val missing = buildList {
-                        if (!account.hasLoginInfo) add("login:info")
-                        if (!account.hasEmail) add("login:email")
-                    }.joinToString()
-                    store.publish(
-                        UiEvent.ShowMessage(
-                            "Не удалось войти через Яндекс: токен не получил доступы $missing. " +
-                                "Отзовите доступ приложения в настройках Яндекс ID и войдите заново.",
-                        ),
-                    )
-                    return@withLock
-                }
-
                 val newProfileId = account.profileId
                 val previousProfileKey = currentProfileKey()
                 val outcome = try {

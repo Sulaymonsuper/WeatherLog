@@ -11,10 +11,6 @@ import java.net.URL
 data class YandexAccount(
     val id: String?,
     val login: String,
-    /** В ответе пришли поля права login:info (имя/логин). */
-    val hasLoginInfo: Boolean = false,
-    /** В ответе пришёл email — значит, выдано право login:email. */
-    val hasEmail: Boolean = false,
 ) {
     /** Стабильный ключ профиля: id аккаунта, а если его нет — логин. */
     val profileId: String get() = id?.takeIf { it.isNotBlank() } ?: login
@@ -66,13 +62,7 @@ internal fun parseYandexAccount(json: String): YandexAccount? = try {
     val obj = JsonParser.parseString(json).asJsonObject
     val login = obj.get("login")?.takeIf { !it.isJsonNull }?.asString ?: return null
     val id = obj.get("id")?.takeIf { !it.isJsonNull }?.asString
-    val hasLoginInfo = listOf("first_name", "last_name", "display_name", "real_name").any { key ->
-        obj.get(key)?.takeIf { !it.isJsonNull }?.asString?.isNotBlank() == true
-    }
-    val emails = obj.get("emails")
-    val hasEmail = obj.get("default_email")?.takeIf { !it.isJsonNull }?.asString?.isNotBlank() == true ||
-        (emails != null && emails.isJsonArray && emails.asJsonArray.size() > 0)
-    YandexAccount(id = id, login = login, hasLoginInfo = hasLoginInfo, hasEmail = hasEmail)
+    YandexAccount(id = id, login = login)
 } catch (e: Exception) {
     null
 }
