@@ -21,6 +21,7 @@ import ru.kurbanov.weatherlog.data.ObservationsRepository
 import ru.kurbanov.weatherlog.data.SyncQueue
 import ru.kurbanov.weatherlog.data.auth.AuthorizationProvider
 import ru.kurbanov.weatherlog.data.auth.BackendAuthProbe
+import ru.kurbanov.weatherlog.data.auth.YandexOAuthService
 import ru.kurbanov.weatherlog.data.auth.YandexTokenStore
 import ru.kurbanov.weatherlog.data.auth.YandexUserInfoService
 import ru.kurbanov.weatherlog.data.local.AppDatabase
@@ -67,6 +68,16 @@ class AppGraph(
 
     private val yandexUserInfo: YandexUserInfoService by lazy {
         YandexUserInfoService(Dispatchers.IO)
+    }
+
+    private val yandexOAuth: YandexOAuthService by lazy {
+        YandexOAuthService(
+            clientId = BuildConfig.YANDEX_CLIENT_ID,
+            redirectUri = "https://oauth.yandex.ru/verification_code",
+            authorizeEndpoint = "https://oauth.yandex.ru/authorize",
+            tokenEndpoint = "https://oauth.yandex.ru/token",
+            dispatcher = Dispatchers.IO,
+        )
     }
 
     private val backendAuthProbe: BackendAuthProbe by lazy {
@@ -137,6 +148,7 @@ class AppGraph(
                 locationProvider,
                 yandexTokenStore,
                 yandexUserInfo,
+                yandexOAuth,
                 backendAuthProbe,
             )
         }

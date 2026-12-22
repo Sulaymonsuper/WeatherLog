@@ -77,10 +77,14 @@
   `Authorization: OAuth <токен>` (без Bearer), иначе `Authorization: Bearer <backend.token>` из
   `local.properties` через `BuildConfig`; в git не попадает. `AuthInterceptor` добавляет
   выбранный заголовок ко всем запросам.
-- **Усложнение 1 — OAuth через Яндекс ID**: `com.yandex.android:authsdk` (Yandex ID SDK),
-  Client ID задаётся через `manifestPlaceholders["YANDEX_CLIENT_ID"]`; вход запускается из
-  шапки списка (`YandexAuthSdk.contract`, `YandexAuthLoginOptions`). Полученный токен хранит
-  `data/auth/YandexTokenStore` (приватные SharedPreferences), экран получает состояние из
+- **Усложнение 1 — OAuth через Яндекс ID**: браузерный flow по сценарию кода подтверждения
+  с PKCE (`YandexOAuthService`). Client ID приложения курса
+  (`0d0970774e284fa8ba9ff70b6b06479a`) передаётся в `BuildConfig.YANDEX_CLIENT_ID`,
+  Redirect URI — `https://oauth.yandex.ru/verification_code`. Приложение открывает браузер,
+  пользователь вводит 7-значный код в диалоге, `YandexOAuthService` меняет его на токен
+  через `POST https://oauth.yandex.ru/token` с `code_verifier` (без client_secret).
+  Yandex Auth SDK не используется. Полученный токен хранит `data/auth/YandexTokenStore`
+  (приватные SharedPreferences), экран получает состояние из
   `ObservationsViewModel.yandexToken`; после входа/выхода вызывается синхронизация.
 - **Ревизии**: `RemoteObservationsBackend` помнит последнюю ревизию, передаёт её в
   `X-Last-Known-Revision` всех изменяющих запросов и обновляет из каждого ответа. На
@@ -112,7 +116,8 @@
   заметки не теряются при выходе. Ещё до смены токена `YandexUserInfoService` проверяет токен
   через `login.yandex.ru/info`, а после — `checkBackendAuth` (GET /objects); сообщение об
   успешном входе показывается только после обеих проверок.
-- **Сделано**: усложнение 1 (OAuth через Яндекс ID SDK) и усложнение 2 (очередь с повторами).
+- **Сделано**: усложнение 1 (OAuth через Яндекс ID: браузер, код подтверждения + PKCE)
+  и усложнение 2 (очередь с повторами).
 
 ## Дополнительно: кнопка «Погода»
 `FetchWeather` → если геолокация уже разрешена, `LocationProvider` отдаёт координаты

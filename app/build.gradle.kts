@@ -34,7 +34,7 @@ android {
 
         buildConfigField("String", "BACKEND_URL", "\"https://hive.mrdekk.ru/todo/\"")
         buildConfigField("String", "BACKEND_TOKEN", "\"$backendToken\"")
-        manifestPlaceholders["YANDEX_CLIENT_ID"] = yandexClientId
+        buildConfigField("String", "YANDEX_CLIENT_ID", "\"$yandexClientId\"")
     }
 
     buildTypes {
@@ -85,7 +85,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.gson)
-    implementation(libs.yandex.auth)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
