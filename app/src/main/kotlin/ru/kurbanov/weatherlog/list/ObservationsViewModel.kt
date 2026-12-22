@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import ru.kurbanov.weatherlog.BuildConfig
 import ru.kurbanov.weatherlog.data.ObservationsRepository
 import ru.kurbanov.weatherlog.data.auth.BackendAuthProbe
 import ru.kurbanov.weatherlog.data.auth.YandexOAuthService
@@ -111,6 +112,16 @@ class ObservationsViewModel(
                     return@withLock
                 }
 
+                if (account.clientId != null && account.clientId != BuildConfig.YANDEX_CLIENT_ID) {
+                    store.publish(
+                        UiEvent.ShowMessage(
+                            "Не удалось войти через Яндекс: токен выписан на Client ID ${account.clientId}, " +
+                                "а приложение использует ${BuildConfig.YANDEX_CLIENT_ID}. Нажмите «Войти через Яндекс» заново.",
+                        ),
+                    )
+                    return@withLock
+                }
+
                 val newProfileId = account.profileId
                 val previousProfileKey = currentProfileKey()
                 val outcome = try {
@@ -132,7 +143,8 @@ class ObservationsViewModel(
                         null
                     }
                     val probeText = probe?.let {
-                        " Прямая проверка: OAuth=${it.oauthCode ?: "нет ответа"}, Bearer=${it.bearerCode ?: "нет ответа"}."
+                        " Прямая проверка: OAuth=${it.oauthCode ?: "нет ответа"}, Bearer=${it.bearerCode ?: "нет ответа"}." +
+                            " Client ID токена: ${account.clientId ?: "неизвестен"}."
                     }.orEmpty()
                     store.publish(
                         UiEvent.ShowMessage(

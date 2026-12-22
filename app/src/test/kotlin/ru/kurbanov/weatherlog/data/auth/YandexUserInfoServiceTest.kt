@@ -9,8 +9,10 @@ class YandexUserInfoServiceTest {
     @Test
     fun `parses account from yandex info response`() {
         assertEquals(
-            YandexAccount(id = "100", login = "ivan"),
-            parseYandexAccount("""{"login":"ivan","id":"100","default_email":"ivan@yandex.ru"}"""),
+            YandexAccount(id = "100", login = "ivan", clientId = "app-client"),
+            parseYandexAccount(
+                """{"login":"ivan","id":"100","client_id":"app-client","default_email":"ivan@yandex.ru"}""",
+            ),
         )
     }
 

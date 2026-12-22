@@ -11,6 +11,8 @@ import java.net.URL
 data class YandexAccount(
     val id: String?,
     val login: String,
+    /** OAuth-приложение, для которого Яндекс выписал токен. */
+    val clientId: String? = null,
 ) {
     /** Стабильный ключ профиля: id аккаунта, а если его нет — логин. */
     val profileId: String get() = id?.takeIf { it.isNotBlank() } ?: login
@@ -62,7 +64,8 @@ internal fun parseYandexAccount(json: String): YandexAccount? = try {
     val obj = JsonParser.parseString(json).asJsonObject
     val login = obj.get("login")?.takeIf { !it.isJsonNull }?.asString ?: return null
     val id = obj.get("id")?.takeIf { !it.isJsonNull }?.asString
-    YandexAccount(id = id, login = login)
+    val clientId = obj.get("client_id")?.takeIf { !it.isJsonNull }?.asString
+    YandexAccount(id = id, login = login, clientId = clientId)
 } catch (e: Exception) {
     null
 }
