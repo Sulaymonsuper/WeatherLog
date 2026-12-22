@@ -81,8 +81,9 @@
   с PKCE (`YandexOAuthService`). Client ID приложения курса
   (`0d0970774e284fa8ba9ff70b6b06479a`) передаётся в `BuildConfig.YANDEX_CLIENT_ID`,
   Redirect URI — `https://oauth.yandex.ru/verification_code`. Приложение открывает браузер,
-  пользователь вводит 7-значный код в диалоге, `YandexOAuthService` меняет его на токен
-  через `POST https://oauth.yandex.ru/token` с `code_verifier` (без client_secret).
+  пользователь вводит код подтверждения (цифры/латинские буквы) в диалоге,
+  `YandexOAuthService` меняет его на токен через `POST https://oauth.yandex.ru/token`
+  с `code_verifier` (без client_secret).
   Yandex Auth SDK не используется. Полученный токен хранит `data/auth/YandexTokenStore`
   (приватные SharedPreferences), экран получает состояние из
   `ObservationsViewModel.yandexToken`; после входа/выхода вызывается синхронизация.

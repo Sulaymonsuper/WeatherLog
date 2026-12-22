@@ -176,14 +176,14 @@ fun ObservationListScreen(
             title = { Text("Вход через Яндекс") },
             text = {
                 Column {
-                    Text("Войдите в Яндекс в браузере и введите 7-значный код подтверждения.")
+                    Text("Войдите в Яндекс в браузере и введите код подтверждения с сайта Яндекса (цифры и латинские буквы).")
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = yandexCode,
-                        onValueChange = { yandexCode = it.filter { ch -> ch.isDigit() }.take(7) },
+                        onValueChange = { yandexCode = it.filter { ch -> ch.isLetterOrDigit() }.take(64) },
                         label = { Text("Код подтверждения") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                     )
                 }
             },
@@ -193,7 +193,7 @@ fun ObservationListScreen(
                         showYandexCodeDialog = false
                         onYandexCode(yandexCode)
                     },
-                    enabled = yandexCode.length == 7,
+                    enabled = yandexCode.isNotBlank(),
                 ) {
                     Text("Войти")
                 }

@@ -134,8 +134,9 @@ backend.token=<ваш токен>
 Client ID приложения курса `0d0970774e284fa8ba9ff70b6b06479a` (бэкенд проверяет токены,
 выписанные именно на него; свой Client ID не подойдёт), Redirect URI
 `https://oauth.yandex.ru/verification_code`. Пользователь входит в Яндекс в браузере,
-получает 7-значный код и вводит его в диалоге приложения; приложение меняет код на токен
-через `https://oauth.yandex.ru/token` с `code_verifier` (без client secret).
+получает код подтверждения (цифры и латинские буквы) и вводит его в диалоге приложения;
+приложение меняет код на токен через `https://oauth.yandex.ru/token` с `code_verifier`
+(без client secret).
 Yandex Auth SDK в проекте больше не используется.
 Полученный токен хранится в приватных SharedPreferences приложения (`data/auth/YandexTokenStore`).
 Перед сохранением токен проверяется через `login.yandex.ru/info` (`YandexUserInfoService`),

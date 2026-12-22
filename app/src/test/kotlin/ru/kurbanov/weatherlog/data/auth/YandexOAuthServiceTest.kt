@@ -39,7 +39,8 @@ class YandexOAuthServiceTest {
         server.enqueue(MockResponse().setBody("""{"access_token":"tok","expires_in":3600}"""))
         server.start()
         try {
-            val token = service(server.url("/token").toString()).exchangeCode("1234567", "verifier")
+            val token = service(server.url("/token").toString())
+                .exchangeCode("kxgn3reejpnayxcx", "verifier")
 
             assertEquals("tok", token)
             val request = server.takeRequest()
@@ -47,7 +48,7 @@ class YandexOAuthServiceTest {
             assertEquals("application/x-www-form-urlencoded", request.getHeader("Content-Type"))
             val body = request.body.readUtf8()
             assertTrue(body.contains("grant_type=authorization_code"))
-            assertTrue(body.contains("code=1234567"))
+            assertTrue(body.contains("code=kxgn3reejpnayxcx"))
             assertTrue(body.contains("client_id=cid"))
             assertTrue(body.contains("code_verifier=verifier"))
         } finally {
@@ -62,7 +63,7 @@ class YandexOAuthServiceTest {
         server.start()
         try {
             val error = assertThrows(IOException::class.java) {
-                runBlocking { service(server.url("/token").toString()).exchangeCode("1234567", "verifier") }
+                runBlocking { service(server.url("/token").toString()).exchangeCode("kxgn3reejpnayxcx", "verifier") }
             }
             assertTrue(error.message!!.contains("код подтверждения"))
         } finally {

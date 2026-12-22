@@ -67,8 +67,8 @@ class ObservationsViewModel(
     }
 
     /**
-     * Пользователь ввёл 7-значный код подтверждения из браузера. Меняем код на токен
-     * через PKCE, затем проверяем токен у Яндекса и переключаем профиль.
+     * Пользователь ввёл код подтверждения из браузера (цифры и латинские буквы).
+     * Меняем код на токен через PKCE, затем проверяем токен у Яндекса и переключаем профиль.
      */
     fun loginYandex(code: String) {
         val verifier = pendingYandexVerifier
@@ -77,8 +77,8 @@ class ObservationsViewModel(
             return
         }
         val normalized = code.trim()
-        if (!normalized.matches(Regex("\\d{7}"))) {
-            store.publish(UiEvent.ShowMessage("Код подтверждения должен состоять из 7 цифр."))
+        if (normalized.isEmpty()) {
+            store.publish(UiEvent.ShowMessage("Введите код подтверждения с сайта Яндекса."))
             return
         }
 

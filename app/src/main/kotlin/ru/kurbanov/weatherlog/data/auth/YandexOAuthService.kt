@@ -111,7 +111,7 @@ class YandexOAuthService(
             val description = json?.get("error_description")?.takeIf { !it.isJsonNull }?.asString
             return when (error) {
                 "invalid_grant" -> "Яндекс отклонил код подтверждения: неверный или просроченный код."
-                "bad_verification_code" -> "Код подтверждения должен состоять из 7 цифр."
+                "bad_verification_code" -> "Яндекс не принял код подтверждения. Проверьте код и попробуйте снова."
                 "invalid_client" -> "Яндекс не принял Client ID приложения курса."
                 "invalid_request" -> "Некорректный запрос обмена кода подтверждения."
                 "unsupported_grant_type" -> "Яндекс не поддерживает обмен кода подтверждения."
