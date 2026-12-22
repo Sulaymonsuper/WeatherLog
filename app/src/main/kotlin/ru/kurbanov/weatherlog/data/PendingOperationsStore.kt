@@ -46,20 +46,20 @@ class FilePendingOperationsStore(
             log.error("save: cannot persist queue", e)
         }
     }
+}
 
-    private fun PendingOperation.toJson(): JSONObject = when (this) {
-        is PendingOperation.Upsert -> JSONObject().put("op", "upsert").put("uid", uid)
-        is PendingOperation.Delete -> JSONObject().put("op", "delete").put("uid", uid)
-        PendingOperation.Sync -> JSONObject().put("op", "sync")
-    }
+internal fun PendingOperation.toJson(): JSONObject = when (this) {
+    is PendingOperation.Upsert -> JSONObject().put("op", "upsert").put("uid", uid)
+    is PendingOperation.Delete -> JSONObject().put("op", "delete").put("uid", uid)
+    PendingOperation.Sync -> JSONObject().put("op", "sync")
+}
 
-    private fun JSONObject.toOperation(): PendingOperation? {
-        val uid = optString("uid", "")
-        return when (optString("op", "")) {
-            "upsert" -> if (uid.isNotEmpty()) PendingOperation.Upsert(uid) else null
-            "delete" -> if (uid.isNotEmpty()) PendingOperation.Delete(uid) else null
-            "sync" -> PendingOperation.Sync
-            else -> null
-        }
+internal fun JSONObject.toOperation(): PendingOperation? {
+    val uid = optString("uid", "")
+    return when (optString("op", "")) {
+        "upsert" -> if (uid.isNotEmpty()) PendingOperation.Upsert(uid) else null
+        "delete" -> if (uid.isNotEmpty()) PendingOperation.Delete(uid) else null
+        "sync" -> PendingOperation.Sync
+        else -> null
     }
 }

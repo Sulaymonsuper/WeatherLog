@@ -1,4 +1,4 @@
-# Архитектура (ДЗ 05–07)
+# Архитектура (ДЗ 05–08)
 
 ```
  Compose-экраны ── collectAsStateWithLifecycle ──┐
@@ -11,7 +11,7 @@
                                            │ suspend-команды            │ Flow<List>
                               ┌────────────┴───────────┐
                       ObservationsCache          ObservationsBackend
-                  (FileStorage, Dispatchers.IO)  (заглушка: лог + delay, иногда IOException)
+                       (Room, Flow)               (Retrofit + SyncQueue, повторы)
 ```
 
 ## Слои и их компоненты
@@ -21,13 +21,14 @@
 | `ObservationListScreen` | `ListState`, `Flow<UiEvent>` | `ListAction` через `onAction`; навигация лямбдами | нет |
 | `reduce` | `ListState`, `ListAction` | новый `ListState` | нет (чистая функция) |
 | `ObservationsStore` | `ListAction` | `StateFlow<ListState>`, `Flow<UiEvent>` | `ObservationsRepository`, `WeatherService`, `LocationProvider`, `CoroutineScope` |
-| `ObservationsViewModel` | `ListAction` | `StateFlow`, `Flow` событий | `ObservationsRepository`, `WeatherService`, `LocationProvider` |
+| `ObservationsViewModel` | `ListAction` | `StateFlow`, `Flow` событий | `ObservationsRepository`, `WeatherService`, `LocationProvider`, `YandexTokenStore` |
 | `ObservationsRepository` | команды (`save`, `delete`, `restore`, `refreshFromBackend`) | `Flow<List>` (наблюдение), `getObservation`, `Flow<String>` проблем синхронизации | `ObservationsCache`, `ObservationsBackend`, `SyncQueue`, `nowSeconds` |
-| `ObservationsCache` / `FileObservationsCache` | наблюдения, uid | наблюдения | `FileStorage`, `CoroutineDispatcher` |
+| `ObservationsCache` / `RoomObservationsCache` | наблюдения, uid | `Flow<List>` и списки наблюдений | `ObservationDao`, `AppDatabase` |
+| `LocalBackupStore` / `FileLocalBackupStore` | ключ профиля, наблюдения, операции очереди | снимок профиля / восстановление | `File`, `org.json`, `CoroutineDispatcher` |
 | `ObservationsBackend` / `RemoteObservationsBackend` (в ДЗ 06 был `StubObservationsBackend`) | наблюдения, uid | синхронизированный список / результат | Retrofit, OkHttp + `AuthInterceptor`, ревизия |
 | `WeatherService` / `YandexWeatherService` | запрос погоды, координаты (необязательно) | `CurrentWeather` | `HttpURLConnection`, `GZIPInputStream`, `CoroutineDispatcher` |
 | `LocationProvider` / `AndroidLocationProvider` | — | `WeatherCoordinates?` | `LocationManager`, `CoroutineDispatcher` |
-| `AppGraph` | `context`, `deviceId` | репозиторий, `WeatherService`, `LocationProvider`, `ViewModelProvider.Factory` | создаёт всё остальное |
+| `AppGraph` | `context`, `deviceId`, `AppDatabase` | репозиторий, `WeatherService`, `LocationProvider`, `YandexTokenStore`, `ViewModelProvider.Factory` | создаёт всё остальное |
 
 ## ДЗ 06: слой данных
 1. **Кэш на FileStorage** — `ObservationsCache`: `loadAll`, `saveAll`, `load(uid)`, `save`, `delete(uid)`.
@@ -99,6 +100,18 @@
 - **Ошибки пользователю**: первая неудача операции и неисправимые ошибки приходят в
   `repository.syncMessages` и показываются одним снекбаром (через `Flow<UiEvent>`); данные
   кэша остаются на экране.
+- **Смена учётных данных OAuth**: `ObservationsViewModel.loginYandex/logoutYandex` перед сменой
+  токена дают очереди до 15 секунд, чтобы отправить накопленные операции старым токеном.
+  Если не успели, кэш и очередь сохраняются в `FileLocalBackupStore` под ключом старого профиля
+  (`yandex:<id>` или `bearer`), затем вызывается `repository.clearLocalData()`: очищаются кэш,
+  очередь (с отменой текущей операции) и ревизия сервера. При следующем входе в тот же профиль
+  резерв восстанавливается и снова ставится в очередь. `SyncQueue.clear()` отменяет
+  выполняющуюся операцию и дожидается её завершения, а `DefaultObservationsRepository` хранит
+  поколение данных и игнорирует запоздавший ответ Sync старого профиля. Поэтому PATCH и
+  отложенные операции предыдущего OAuth-профиля не уходят на сервер под новым токеном, а
+  заметки не теряются при выходе. Ещё до смены токена `YandexUserInfoService` проверяет токен
+  через `login.yandex.ru/info`, а после — `checkBackendAuth` (GET /objects); сообщение об
+  успешном входе показывается только после обеих проверок.
 - **Сделано**: усложнение 1 (OAuth через Яндекс ID SDK) и усложнение 2 (очередь с повторами).
 
 ## Дополнительно: кнопка «Погода»
@@ -120,3 +133,32 @@ unsynchronizedData, PUT→POST, 401, PATCH), `RemoteMappersTest`, `SyncQueueTest
 `SyncMergeTest`, обновлённые `DefaultObservationsRepositoryTest` и `ObservationsStoreTest`,
 `YandexWeatherParserTest` (разбор погоды и интенсивность по явлению),
 `AuthorizationProviderTest` и `AuthInterceptorTest` (выбор схемы OAuth/Bearer).
+
+## ДЗ 08: Room вместо файлового кэша
+
+```
+ ObservationsRepository ──▶ ObservationsCache (добавлен observeAll)
+                                      │
+                          RoomObservationsCache ──▶ ObservationDao ──▶ AppDatabase (Room, v2)
+```
+
+- **Кэш на Room**: `ObservationEntity` (отдельный класс для хранения, не модель экранов),
+  `ObservationDao` (suspend-методы и `Flow`: `observeAll`, `getAll`, `get`, `upsert`/`upsertAll`,
+  `update`, `delete`, `replaceAll` в транзакции), `AppDatabase`. Первичный ключ — тот же UUID
+  (`uid`), что служит id объекта на сервере. Порядок списка хранится в столбце `position`.
+- **Источник правды**: список наблюдается прямо из Room (`observeAll`), поэтому репозиторий
+  больше не держит копию списка в памяти. Интерфейс репозитория и всё выше него (ViewModel,
+  экраны) не менялись, кроме добавленного `clearLocalData()` для смены профиля.
+  `FileStorage` остался в `domain` как результат ДЗ 01, но приложением больше не используется.
+- **Версии и миграция (усложнение 1)**: схема 1 — `intensity TEXT` (`'MILD'`/`'NORMAL'`/`'EXTREME'`),
+  схема 2 — `intensity INTEGER` (0/1/2). Смена типа столбца — не автомиграция:
+  `Migrations.MIGRATION_1_2` пересоздаёт таблицу (создать новую → перенести данные с
+  `CASE` → удалить старую → переименовать). Экспорт схемы включён (`room.schemaLocation`),
+  схемы лежат в `app/schemas` и коммитятся в git. `fallbackToDestructiveMigration` не используется.
+  `1.json` получен сборкой архива `step1-schema-v1`; `2.json` генерирует Room при сборке.
+- **Тесты**: `EntityMappersTest` (JVM), `MigrationTest` на `MigrationTestHelper` и
+  `RoomObservationsCacheTest` (instrumented, `./gradlew :app:connectedDebugAndroidTest`),
+  а также `DefaultObservationsRepositoryTest` (включая смену учётных данных) и `SyncQueueTest`
+  (отмена очереди при смене профиля).
+- **Как проверить миграцию руками**: поставить сборку со схемой 1 (архив `…-step1-schema-v1`),
+  создать наблюдения, затем поставить версию 2 поверх, не удаляя приложение.

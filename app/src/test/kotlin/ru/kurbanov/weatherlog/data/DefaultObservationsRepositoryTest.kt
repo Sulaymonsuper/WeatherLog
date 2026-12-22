@@ -3,11 +3,14 @@
 package ru.kurbanov.weatherlog.data
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.kurbanov.weatherlog.domain.Intensity
 import ru.kurbanov.weatherlog.domain.WeatherObservation
@@ -18,12 +21,15 @@ class DefaultObservationsRepositoryTest {
         WeatherObservation(text, Intensity.NORMAL, uid = uid)
 
     private class InMemoryCache(initial: List<WeatherObservation> = emptyList()) : ObservationsCache {
-        var stored: List<WeatherObservation> = initial
-        override suspend fun loadAll() = stored
-        override suspend fun saveAll(items: List<WeatherObservation>) { stored = items }
-        override suspend fun load(uid: String) = stored.firstOrNull { it.uid == uid }
-        override suspend fun save(item: WeatherObservation) { stored = stored.upserted(item) }
-        override suspend fun delete(uid: String) { stored = stored.filterNot { it.uid == uid } }
+        private val state = MutableStateFlow(initial)
+        val stored: List<WeatherObservation> get() = state.value
+
+        override fun observeAll(): Flow<List<WeatherObservation>> = state
+        override suspend fun loadAll() = state.value
+        override suspend fun saveAll(items: List<WeatherObservation>) { state.value = items }
+        override suspend fun load(uid: String) = state.value.firstOrNull { it.uid == uid }
+        override suspend fun save(item: WeatherObservation) { state.value = state.value.upserted(item) }
+        override suspend fun delete(uid: String) { state.value = state.value.filterNot { it.uid == uid } }
     }
 
     private class InMemoryOpsStore : PendingOperationsStore {
@@ -37,6 +43,11 @@ class DefaultObservationsRepositoryTest {
         val syncs = mutableListOf<List<WeatherObservation>>()
         var syncResult: (List<WeatherObservation>) -> List<WeatherObservation> = { it }
         var syncGate: CompletableDeferred<Unit>? = null
+        var revisionResets = 0
+
+        override fun resetRevision() {
+            revisionResets++
+        }
 
         override suspend fun sync(local: List<WeatherObservation>): List<WeatherObservation> {
             syncs += local
@@ -48,14 +59,30 @@ class DefaultObservationsRepositoryTest {
         override suspend fun delete(uid: String) { deletes += uid }
     }
 
+    private class InMemoryBackupStore : LocalBackupStore {
+        private val backups = mutableMapOf<String, LocalBackup>()
+
+        override suspend fun save(
+            profileKey: String,
+            observations: List<WeatherObservation>,
+            operations: List<PendingOperation>,
+        ) {
+            backups[profileKey] = LocalBackup(observations, operations)
+        }
+
+        override suspend fun restore(profileKey: String): LocalBackup? = backups.remove(profileKey)
+    }
+
     private class Fixture(scope: kotlinx.coroutines.CoroutineScope, initial: List<WeatherObservation> = emptyList()) {
         val cache = InMemoryCache(initial)
         val backend = FakeBackend()
+        val backup = InMemoryBackupStore()
         var now = 1_000L
         val repository = DefaultObservationsRepository(
             cache = cache,
             backend = backend,
             queue = SyncQueue(InMemoryOpsStore(), scope, listOf(100L)),
+            backupStore = backup,
             nowSeconds = { now },
         )
     }
@@ -151,5 +178,38 @@ class DefaultObservationsRepositoryTest {
         val f = Fixture(backgroundScope, listOf(obs("1")))
         assertEquals(obs("1"), f.repository.getObservation("1"))
         assertNull(f.repository.getObservation("nope"))
+    }
+
+    @Test
+    fun `credential change clears local cache, pending queue and server revision`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val f = Fixture(backgroundScope, listOf(obs("old")))
+        f.backend.syncGate = gate
+
+        f.repository.refreshFromBackend() // Sync старого профиля уже выполняется
+        runCurrent()
+        f.repository.save(obs("new", "local")) // отложено в очереди за Sync
+        f.repository.clearLocalData()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(f.cache.stored.isEmpty())
+        assertEquals(1, f.backend.revisionResets)
+        assertTrue(f.backend.upserts.isEmpty()) // операция нового/старого профиля не отправилась
+    }
+
+    @Test
+    fun `local backup preserves unsynced notes and restores their pending operation`() = runTest {
+        val f = Fixture(backgroundScope, listOf(obs("1")))
+        f.repository.save(obs("2"))
+
+        f.repository.saveLocalBackup("yandex:1")
+        f.repository.clearLocalData()
+        assertTrue(f.cache.stored.isEmpty())
+
+        assertTrue(f.repository.restoreLocalBackup("yandex:1"))
+        assertEquals(listOf("1", "2"), f.cache.stored.map { it.uid })
+        runCurrent()
+        assertEquals(listOf("2"), f.backend.upserts.map { it.uid })
     }
 }

@@ -10,6 +10,8 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import ru.kurbanov.weatherlog.data.remote.RemoteException
 import org.junit.Test
 import java.io.IOException
@@ -168,5 +170,55 @@ class SyncQueueTest {
         runCurrent()
 
         assertEquals(listOf<PendingOperation>(PendingOperation.Upsert("busy"), PendingOperation.Sync), done)
+    }
+
+    @Test
+    fun `clear cancels the running operation and drops all pending ones`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val store = InMemoryOpsStore()
+        val done = mutableListOf<PendingOperation>()
+        val queue = SyncQueue(store, backgroundScope, delays)
+        queue.start { op ->
+            done += op
+            if (op == PendingOperation.Upsert("busy")) {
+                started.complete(Unit)
+                gate.await()
+            }
+        }
+
+        queue.enqueue(PendingOperation.Upsert("busy"))
+        runCurrent()
+        assertTrue(started.isCompleted)
+        queue.enqueue(PendingOperation.Upsert("next"))
+        queue.clear()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(queue.snapshot().isEmpty())
+        assertEquals(listOf<PendingOperation>(PendingOperation.Upsert("busy")), done)
+        assertTrue(store.stored.isEmpty())
+    }
+
+    @Test
+    fun `awaitIdle waits until the queued operation is actually finished`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val done = mutableListOf<PendingOperation>()
+        val queue = SyncQueue(InMemoryOpsStore(), backgroundScope, delays)
+        queue.start { op ->
+            done += op
+            if (op == PendingOperation.Upsert("a")) gate.await()
+        }
+
+        queue.enqueue(PendingOperation.Upsert("a"))
+        runCurrent() // операция уже выполняется и ждёт gate
+        val idle = async { queue.awaitIdle() }
+        runCurrent()
+        assertFalse(idle.isCompleted)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(idle.isCompleted)
+        assertEquals(listOf<PendingOperation>(PendingOperation.Upsert("a")), done)
     }
 }

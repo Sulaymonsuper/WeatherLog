@@ -3,9 +3,14 @@ package ru.kurbanov.weatherlog.data
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -32,12 +37,18 @@ class SyncQueue(
 ) {
     private val log = LoggerFactory.getLogger(SyncQueue::class.java)
 
+    private data class RunningOperation(val operation: PendingOperation, val job: Job)
+
     private val mutex = Mutex()
     private val operations = ArrayDeque<PendingOperation>()
     private var executing = false
+    private var currentJob: Job? = null
     private val restored = CompletableDeferred<Unit>()
     private val wakeUp = Channel<Unit>(Channel.CONFLATED)
     private val problemChannel = Channel<String>(Channel.BUFFERED)
+
+    /** true — очередь пуста и ни одна операция не выполняется. */
+    private val idleState = MutableStateFlow(true)
 
     /** Сообщения для пользователя: первая неудача операции и неисправимые ошибки. */
     val problems: Flow<String> = problemChannel.receiveAsFlow()
@@ -49,20 +60,40 @@ class SyncQueue(
     /** Запускает обработку очереди; [executor] выполняет одну операцию и бросает исключение при неудаче. */
     fun start(executor: suspend (PendingOperation) -> Unit) {
         scope.launch {
-            mutex.withLock { operations.addAll(store.load()) }
+            val queueScope = this
+            mutex.withLock {
+                operations.addAll(store.load())
+                idleState.value = operations.isEmpty()
+            }
             restored.complete(Unit)
             while (true) {
-                val operation = mutex.withLock {
-                    operations.firstOrNull()?.also { executing = true }
+                val running = mutex.withLock {
+                    val operation = operations.firstOrNull()
+                    if (operation == null) {
+                        null
+                    } else {
+                        executing = true
+                        val job = queueScope.launch(start = CoroutineStart.LAZY) {
+                            runUntilDone(operation, executor)
+                        }
+                        currentJob = job
+                        RunningOperation(operation, job)
+                    }
                 }
-                if (operation == null) {
+                if (running == null) {
                     wakeUp.receive()
                     continue
                 }
-                runUntilDone(operation, executor)
+                running.job.start()
+                running.job.join()
                 mutex.withLock {
-                    operations.removeFirstOrNull()
+                    if (currentJob === running.job) currentJob = null
+                    // clear() мог уже очистить очередь и заменить её новыми операциями.
+                    if (operations.firstOrNull() == running.operation) {
+                        operations.removeFirstOrNull()
+                    }
                     executing = false
+                    if (operations.isEmpty()) idleState.value = true
                     persistLocked()
                 }
             }
@@ -82,6 +113,50 @@ class SyncQueue(
                 is PendingOperation.Delete -> Unit
             }
             operations.addLast(operation)
+            idleState.value = false
+            persistLocked()
+        }
+        wakeUp.trySend(Unit)
+    }
+
+    /**
+     * Дожидается, пока все поставленные операции будут выполнены (включая повторы).
+     * Нужно перед сменой учётных данных: неотправленные заметки не должны потеряться.
+     */
+    suspend fun awaitIdle() {
+        restored.await()
+        idleState.first { it }
+    }
+
+    /**
+     * Убирает все операции и отменяет выполняющуюся. Ждёт завершения отменённой операции:
+     * при смене учётных данных это гарантирует, что её запрос не уйдёт уже с новым токеном.
+     */
+    suspend fun clear() {
+        restored.await()
+        val jobToCancel = mutex.withLock {
+            operations.clear()
+            executing = false
+            val job = currentJob
+            currentJob = null
+            persistLocked()
+            job
+        }
+        jobToCancel?.cancelAndJoin()
+        // Сообщения об ошибках старого профиля не должны всплыть уже после смены токена.
+        while (problemChannel.tryReceive().isSuccess) Unit
+        mutex.withLock {
+            if (operations.isEmpty() && currentJob == null) idleState.value = true
+        }
+    }
+
+    /** Добавляет операции из резерва профиля (после очистки очереди при смене токена). */
+    suspend fun restore(restoredOperations: List<PendingOperation>) {
+        if (restoredOperations.isEmpty()) return
+        restored.await()
+        mutex.withLock {
+            operations.addAll(restoredOperations)
+            idleState.value = false
             persistLocked()
         }
         wakeUp.trySend(Unit)

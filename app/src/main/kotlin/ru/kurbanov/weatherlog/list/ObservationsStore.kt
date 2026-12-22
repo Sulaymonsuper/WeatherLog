@@ -39,15 +39,44 @@ class ObservationsStore(
     private val _events = Channel<UiEvent>(Channel.BUFFERED)
     val events: Flow<UiEvent> = _events.receiveAsFlow()
 
+    /** Пока идёт смена OAuth-профиля, старые ошибки синхронизации не показываем. */
+    @Volatile
+    private var ignoringSyncMessages = false
+
     init {
         scope.launch {
             repository.observeObservations().collect { dispatch(ListAction.ItemsChanged(it)) }
         }
         // Проблемы фоновой синхронизации (нет связи, неверный токен) — тоже одноразовые события.
         scope.launch {
-            repository.syncMessages.collect { dispatch(ListAction.Failed(it)) }
+            repository.syncMessages.collect { message ->
+                if (!ignoringSyncMessages) dispatch(ListAction.Failed(message))
+            }
         }
         dispatch(ListAction.Refresh)
+    }
+
+    /**
+     * Перед сменой учётных данных отбрасываем ещё не показанные события предыдущего профиля
+     * и на время очистки очереди перестаём принимать его ошибки синхронизации.
+     */
+    fun beginCredentialSwitch() {
+        ignoringSyncMessages = true
+        clearPendingEvents()
+    }
+
+    fun endCredentialSwitch() {
+        ignoringSyncMessages = false
+    }
+
+    /** Убирает одноразовые события, которые ещё не успели дойти до UI. */
+    fun clearPendingEvents() {
+        while (_events.tryReceive().isSuccess) Unit
+    }
+
+    /** Показать одноразовое сообщение из ViewModel (результат смены OAuth-профиля). */
+    fun publish(event: UiEvent) {
+        _events.trySend(event)
     }
 
     fun dispatch(action: ListAction) {

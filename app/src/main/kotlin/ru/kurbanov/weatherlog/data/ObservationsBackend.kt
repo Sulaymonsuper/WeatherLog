@@ -20,4 +20,10 @@ interface ObservationsBackend {
 
     /** Удаляет наблюдение; если его уже нет на сервере — не ошибка. */
     suspend fun delete(uid: String)
+
+    /** Сбрасывает сохранённую ревизию сервера (например, при смене учётных данных). */
+    fun resetRevision() = Unit
+
+    /** Проверяет, что текущий токен принимается сервером (GET /objects). */
+    suspend fun checkAuth() = Unit
 }

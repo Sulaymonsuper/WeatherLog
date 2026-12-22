@@ -10,7 +10,7 @@ class AuthorizationProvider(
     private val backendToken: String,
 ) {
     fun header(): String? {
-        yandexToken()?.takeIf { it.isNotBlank() }?.let { return "OAuth $it" }
-        return backendToken.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
+        yandexToken()?.trim()?.takeIf { it.isNotEmpty() }?.let { return "OAuth $it" }
+        return backendToken.trim().takeIf { it.isNotEmpty() }?.let { "Bearer $it" }
     }
 }

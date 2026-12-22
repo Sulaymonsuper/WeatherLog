@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
 }
 
 // Токен бэкенда лежит в local.properties (файл в .gitignore, в репозиторий не попадает):
@@ -29,6 +30,8 @@ android {
         versionCode = 1
         versionName = "1.0"
 
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
         buildConfigField("String", "BACKEND_URL", "\"https://hive.mrdekk.ru/todo/\"")
         buildConfigField("String", "BACKEND_TOKEN", "\"$backendToken\"")
         manifestPlaceholders["YANDEX_CLIENT_ID"] = yandexClientId
@@ -46,10 +49,19 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // Экспортированные схемы Room нужны MigrationTestHelper в androidTest.
+    sourceSets {
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
     buildFeatures {
         compose = true
         buildConfig = true
     }
+}
+
+// Room экспортирует схему базы в app/schemas/<версия>.json — эти файлы коммитим в git.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 // logback-android нужен только на устройстве. В unit-тестах на JVM он не запускается:
@@ -74,6 +86,9 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.gson)
     implementation(libs.yandex.auth)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
@@ -90,4 +105,10 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.org.json)
+
+    androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.kotlinx.coroutines.android)
 }

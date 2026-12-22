@@ -26,6 +26,17 @@ class RemoteObservationsBackend(
     @Volatile
     private var revision: Long? = null
 
+    /** После смены токена/OAuth-профиля чужая ревизия не должна переиспользоваться. */
+    override fun resetRevision() {
+        revision = null
+    }
+
+    /** Проверка авторизации перед тем, как объявить вход успешным. */
+    override suspend fun checkAuth() {
+        val response = request { api.getAll() }
+        revision = response.revision
+    }
+
     override suspend fun sync(local: List<WeatherObservation>): List<WeatherObservation> {
         var attempt = 0
         while (true) {

@@ -68,6 +68,11 @@ class ObservationsStoreTest {
             delay(refreshDelays.getOrElse(index) { 0L })
             refreshErrors.getOrNull(index)?.let { throw it }
         }
+
+        override suspend fun clearLocalData() {
+            calls += "clearLocalData"
+            items.value = emptyList()
+        }
     }
 
     private class FakeWeatherService(

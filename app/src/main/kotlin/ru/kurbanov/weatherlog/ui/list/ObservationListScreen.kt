@@ -118,8 +118,8 @@ fun ObservationListScreen(
     ) { result ->
         when (result) {
             is YandexAuthResult.Success -> {
+                // Сообщение об успехе покажет ViewModel после проверки токена и смены профиля.
                 onYandexToken(result.token.value)
-                showYandexMessage("Вход через Яндекс выполнен")
             }
             is YandexAuthResult.Failure -> {
                 val reason = result.exception.message ?: "ошибка авторизации"
@@ -200,7 +200,6 @@ fun ObservationListScreen(
                                     onClick = {
                                         yandexMenuExpanded = false
                                         onYandexLogout()
-                                        showYandexMessage("Вы вышли из Яндекс-аккаунта")
                                     },
                                 )
                             } else {
