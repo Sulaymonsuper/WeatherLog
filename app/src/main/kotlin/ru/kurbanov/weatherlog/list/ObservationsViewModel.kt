@@ -143,7 +143,7 @@ class ObservationsViewModel(
                         null
                     }
                     val probeText = probe?.let {
-                        " Прямая проверка: OAuth=${it.oauthCode ?: "нет ответа"}, Bearer=${it.bearerCode ?: "нет ответа"}." +
+                        " Прямая проверка OAuth=${it.oauthCode ?: "нет ответа"}." +
                             " Client ID токена: ${account.clientId ?: "неизвестен"}." +
                             " id в ответе Яндекса: ${if (account.idIsString) "строка" else "число"}."
                     }.orEmpty()

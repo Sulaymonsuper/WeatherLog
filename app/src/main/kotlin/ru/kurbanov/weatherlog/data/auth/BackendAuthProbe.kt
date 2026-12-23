@@ -5,27 +5,23 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Результат прямой проверки токена на бэкенде (в обход OkHttp/Retrofit). */
+/** Результат прямой проверки Яндекс-токена на бэкенде (в обход OkHttp/Retrofit). */
 data class BackendAuthProbeResult(
     val oauthCode: Int?,
-    val bearerCode: Int?,
 )
 
 /**
- * Диагностика: отправляет GET /objects тем же Yandex-токеном с разными схемами заголовка
- * напрямую через HttpURLConnection. Нужна только для текста ошибки входа, чтобы отличить
- * проблему в приложении от отказа бэкенда принимать сам токен.
+ * Диагностика: отправляет GET /objects Яндекс-токеном с правильной схемой
+ * `Authorization: OAuth` напрямую через HttpURLConnection. Нужна только для
+ * текста ошибки входа. Bearer с Яндекс-токеном не используется: он предназначен
+ * только для Bearer-токена курса.
  */
 class BackendAuthProbe(
     private val baseUrl: String,
     private val dispatcher: CoroutineDispatcher,
 ) {
     suspend fun probe(token: String): BackendAuthProbeResult = withContext(dispatcher) {
-        val value = token.trim()
-        BackendAuthProbeResult(
-            oauthCode = status("OAuth $value"),
-            bearerCode = status("Bearer $value"),
-        )
+        BackendAuthProbeResult(oauthCode = status("OAuth ${token.trim()}"))
     }
 
     private fun status(authorization: String): Int? {
@@ -35,6 +31,7 @@ class BackendAuthProbe(
             readTimeout = 10_000
             requestMethod = "GET"
             setRequestProperty("Authorization", authorization)
+            setRequestProperty("Accept", "application/json")
         }
         return try {
             connection.responseCode
