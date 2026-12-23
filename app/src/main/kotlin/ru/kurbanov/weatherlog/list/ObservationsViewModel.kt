@@ -144,7 +144,8 @@ class ObservationsViewModel(
                     }
                     val probeText = probe?.let {
                         " Прямая проверка: OAuth=${it.oauthCode ?: "нет ответа"}, Bearer=${it.bearerCode ?: "нет ответа"}." +
-                            " Client ID токена: ${account.clientId ?: "неизвестен"}."
+                            " Client ID токена: ${account.clientId ?: "неизвестен"}." +
+                            " id в ответе Яндекса: ${if (account.idIsString) "строка" else "число"}."
                     }.orEmpty()
                     store.publish(
                         UiEvent.ShowMessage(

@@ -1,6 +1,7 @@
 package ru.kurbanov.weatherlog.data.auth
 
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -13,6 +14,8 @@ data class YandexAccount(
     val login: String,
     /** OAuth-приложение, для которого Яндекс выписал токен. */
     val clientId: String? = null,
+    /** Пришёл ли id в JSON строкой (а не числом). */
+    val idIsString: Boolean = true,
 ) {
     /** Стабильный ключ профиля: id аккаунта, а если его нет — логин. */
     val profileId: String get() = id?.takeIf { it.isNotBlank() } ?: login
@@ -63,9 +66,11 @@ class YandexUserInfoService(private val dispatcher: CoroutineDispatcher) {
 internal fun parseYandexAccount(json: String): YandexAccount? = try {
     val obj = JsonParser.parseString(json).asJsonObject
     val login = obj.get("login")?.takeIf { !it.isJsonNull }?.asString ?: return null
-    val id = obj.get("id")?.takeIf { !it.isJsonNull }?.asString
+    val idElement = obj.get("id")
+    val id = idElement?.takeIf { !it.isJsonNull }?.asString
+    val idIsString = (idElement as? JsonPrimitive)?.isString ?: true
     val clientId = obj.get("client_id")?.takeIf { !it.isJsonNull }?.asString
-    YandexAccount(id = id, login = login, clientId = clientId)
+    YandexAccount(id = id, login = login, clientId = clientId, idIsString = idIsString)
 } catch (e: Exception) {
     null
 }
