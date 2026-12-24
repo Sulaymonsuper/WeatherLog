@@ -80,9 +80,7 @@ fun WeatherLogNavHost(
                     navController.navigate(Routes.edit()) { launchSingleTop = true }
                 },
                 isYandexLoggedIn = !yandexToken.isNullOrBlank(),
-                onYandexLoginStart = viewModel::startYandexLogin,
-                onYandexCode = viewModel::loginYandex,
-                onYandexLoginCancel = viewModel::cancelYandexLogin,
+                onYandexToken = viewModel::loginYandex,
                 onYandexLogout = viewModel::logoutYandex,
             )
         }

@@ -1,8 +1,8 @@
 package ru.kurbanov.weatherlog.ui.list
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -16,21 +16,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -68,7 +64,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -80,6 +75,7 @@ import ru.kurbanov.weatherlog.domain.WeatherObservation
 import ru.kurbanov.weatherlog.list.ListAction
 import ru.kurbanov.weatherlog.list.ListState
 import ru.kurbanov.weatherlog.list.UiEvent
+import ru.kurbanov.weatherlog.ui.auth.YandexOAuthActivity
 import ru.kurbanov.weatherlog.ui.formatDate
 import ru.kurbanov.weatherlog.ui.label
 import ru.kurbanov.weatherlog.ui.theme.WeatherLogTheme
@@ -92,7 +88,7 @@ import java.time.Instant
  *
  * - тап по элементу — [onItemClick] (передаём только uid, не объект целиком);
  * - «+» — [onAddClick]; «Погода» — запрос текущей погоды по сети ([ListAction.FetchWeather]);
- * - иконка аккаунта → «Войти через Яндекс» (браузер + код подтверждения) / «Выйти из Яндекса»;
+ * - иконка аккаунта → «Войти через Яндекс» (WebView OAuth) / «Выйти из Яндекса»;
  * - свайп влево открывает кнопку «Удалить»; после удаления показывается снекбар «Отменить»;
  * - ошибки слоя данных приходят потоком [events] и показываются снекбаром один раз.
  */
@@ -105,9 +101,7 @@ fun ObservationListScreen(
     onItemClick: (uid: String) -> Unit,
     onAddClick: () -> Unit,
     isYandexLoggedIn: Boolean = false,
-    onYandexLoginStart: () -> String? = { null },
-    onYandexCode: (String) -> Unit = {},
-    onYandexLoginCancel: () -> Unit = {},
+    onYandexToken: (String) -> Unit = {},
     onYandexLogout: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -117,17 +111,19 @@ fun ObservationListScreen(
     val showYandexMessage: (String) -> Unit = { message ->
         coroutineScope.launch { snackbarHostState.showSnackbar(message) }
     }
-    val openYandexBrowser: (String) -> Unit = { url ->
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (e: Exception) {
-            showYandexMessage("Не удалось открыть браузер")
+    var yandexMenuExpanded by remember { mutableStateOf(false) }
+
+    val yandexWebLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val token = result.data?.getStringExtra(YandexOAuthActivity.EXTRA_ACCESS_TOKEN)
+            if (!token.isNullOrBlank()) onYandexToken(token)
+        } else {
+            val error = result.data?.getStringExtra(YandexOAuthActivity.EXTRA_ERROR)
+            if (!error.isNullOrBlank()) showYandexMessage("Не удалось войти через Яндекс: $error")
         }
     }
-    var yandexMenuExpanded by remember { mutableStateOf(false) }
-    var yandexAuthUrl by remember { mutableStateOf<String?>(null) }
-    var showYandexCodeDialog by remember { mutableStateOf(false) }
-    var yandexCode by remember { mutableStateOf("") }
 
     // Разрешение на геолокацию запрашиваем только если IP не дал точный город.
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -165,55 +161,6 @@ fun ObservationListScreen(
                 }
             }
         }
-    }
-
-    if (showYandexCodeDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showYandexCodeDialog = false
-                onYandexLoginCancel()
-            },
-            title = { Text("Вход через Яндекс") },
-            text = {
-                Column {
-                    Text("Войдите в Яндекс в браузере и введите код подтверждения с сайта Яндекса (цифры и латинские буквы).")
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = yandexCode,
-                        onValueChange = { yandexCode = it.filter { ch -> ch.isLetterOrDigit() }.take(64) },
-                        label = { Text("Код подтверждения") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showYandexCodeDialog = false
-                        onYandexCode(yandexCode)
-                    },
-                    enabled = yandexCode.isNotBlank(),
-                ) {
-                    Text("Войти")
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { yandexAuthUrl?.let(openYandexBrowser) }) {
-                        Text("Открыть ещё раз")
-                    }
-                    TextButton(
-                        onClick = {
-                            showYandexCodeDialog = false
-                            onYandexLoginCancel()
-                        },
-                    ) {
-                        Text("Отмена")
-                    }
-                }
-            },
-        )
     }
 
     Scaffold(
@@ -255,13 +202,9 @@ fun ObservationListScreen(
                                     text = { Text("Войти через Яндекс") },
                                     onClick = {
                                         yandexMenuExpanded = false
-                                        val url = onYandexLoginStart()
-                                        if (url != null) {
-                                            yandexAuthUrl = url
-                                            yandexCode = ""
-                                            showYandexCodeDialog = true
-                                            openYandexBrowser(url)
-                                        }
+                                        yandexWebLauncher.launch(
+                                            Intent(context, YandexOAuthActivity::class.java),
+                                        )
                                     },
                                 )
                             }

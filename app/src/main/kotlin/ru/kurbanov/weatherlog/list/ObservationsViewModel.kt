@@ -12,7 +12,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import ru.kurbanov.weatherlog.BuildConfig
 import ru.kurbanov.weatherlog.data.ObservationsRepository
 import ru.kurbanov.weatherlog.data.auth.BackendAuthProbe
-import ru.kurbanov.weatherlog.data.auth.YandexOAuthService
 import ru.kurbanov.weatherlog.data.auth.YandexTokenStore
 import ru.kurbanov.weatherlog.data.auth.YandexUserInfoService
 import ru.kurbanov.weatherlog.data.weather.LocationProvider
@@ -29,7 +28,6 @@ class ObservationsViewModel(
     locationProvider: LocationProvider,
     private val yandexTokenStore: YandexTokenStore,
     private val yandexUserInfo: YandexUserInfoService,
-    private val yandexOAuth: YandexOAuthService,
     private val backendAuthProbe: BackendAuthProbe,
 ) : ViewModel() {
 
@@ -40,7 +38,6 @@ class ObservationsViewModel(
 
     private val store = ObservationsStore(repository, weatherService, locationProvider, viewModelScope)
     private val credentialSwitch = Mutex()
-    private var pendingYandexVerifier: String? = null
 
     val state: StateFlow<ListState> = store.state
     val events: Flow<UiEvent> = store.events
@@ -49,56 +46,19 @@ class ObservationsViewModel(
     fun dispatch(action: ListAction) = store.dispatch(action)
 
     /**
-     * Начинает браузерный OAuth-вход: возвращает ссылку на страницу Яндекса
-     * с PKCE-запросом и запоминает code_verifier для обмена кода подтверждения.
+     * Токен приходит из WebView после implicit-flow OAuth: Яндекс возвращает access_token
+     * во фрагменте redirect_uri, приложение его перехватывает и передаёт сюда.
+     * Проверяем токен через login.yandex.ru/info и переключаем профиль.
      */
-    fun startYandexLogin(): String? {
-        return try {
-            val request = yandexOAuth.createAuthRequest()
-            pendingYandexVerifier = request.codeVerifier
-            request.url
-        } catch (e: Exception) {
-            store.publish(UiEvent.ShowMessage("Не удалось подготовить вход через Яндекс: ${e.message ?: "ошибка"}"))
-            null
-        }
-    }
-
-    fun cancelYandexLogin() {
-        pendingYandexVerifier = null
-    }
-
-    /**
-     * Пользователь ввёл код подтверждения из браузера (цифры и латинские буквы).
-     * Меняем код на токен через PKCE, затем проверяем токен у Яндекса и переключаем профиль.
-     */
-    fun loginYandex(code: String) {
-        val verifier = pendingYandexVerifier
-        if (verifier == null) {
-            store.publish(UiEvent.ShowMessage("Сначала нажмите «Войти через Яндекс» и получите код подтверждения."))
-            return
-        }
-        val normalized = code.trim()
-        if (normalized.isEmpty()) {
-            store.publish(UiEvent.ShowMessage("Введите код подтверждения с сайта Яндекса."))
+    fun loginYandex(token: String) {
+        val value = token.trim()
+        if (value.isEmpty()) {
+            store.publish(UiEvent.ShowMessage("Не удалось получить Яндекс-токен. Попробуйте войти ещё раз."))
             return
         }
 
         viewModelScope.launch {
             credentialSwitch.withLock {
-                val value = try {
-                    yandexOAuth.exchangeCode(normalized, verifier).trim()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    store.publish(
-                        UiEvent.ShowMessage(
-                            "Не удалось войти через Яндекс: ${e.message ?: "ошибка обмена кода подтверждения"}",
-                        ),
-                    )
-                    return@withLock
-                }
-                pendingYandexVerifier = null
-
                 val account = try {
                     yandexUserInfo.fetchAccount(value)
                 } catch (e: CancellationException) {

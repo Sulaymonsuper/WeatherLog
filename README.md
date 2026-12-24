@@ -129,15 +129,13 @@ backend.token=<ваш токен>
 В логе Retrofit/OkHttp (уровень BASIC) заголовки и токен не пишутся.
 
 **OAuth через Яндекс ID (усложнение 1).** В шапке списка иконка аккаунта:
-«Войти через Яндекс» открывает браузер, «Выйти из Яндекса» очищает токен.
-Используется браузерный OAuth по сценарию кода подтверждения с PKCE:
-Client ID приложения курса `0d0970774e284fa8ba9ff70b6b06479a` (бэкенд проверяет токены,
-выписанные именно на него; свой Client ID не подойдёт), Redirect URI
-`https://oauth.yandex.ru/verification_code`. Пользователь входит в Яндекс в браузере,
-получает код подтверждения (цифры и латинские буквы) и вводит его в диалоге приложения;
-приложение меняет код на токен через `https://oauth.yandex.ru/token` с `code_verifier`
-(без client secret).
-Yandex Auth SDK в проекте больше не используется.
+«Войти через Яндекс» открывает WebView, «Выйти из Яндекса» очищает токен.
+Используется implicit-flow OAuth в WebView: Client ID приложения курса
+`0d0970774e284fa8ba9ff70b6b06479a` (бэкенд проверяет токены, выписанные именно на него;
+свой Client ID не подойдёт), Redirect URI `https://oauth.yandex.ru/verification_code`.
+WebView открывает `https://oauth.yandex.ru/authorize?response_type=token...`; после согласия
+Яндекс возвращает `access_token` во фрагменте redirect_uri, а `YandexOAuthActivity`
+перехватывает его. Ручного обмена кода подтверждения и PKCE нет; Yandex Auth SDK не используется.
 Полученный токен хранится в приватных SharedPreferences приложения (`data/auth/YandexTokenStore`).
 Перед сохранением токен проверяется через `login.yandex.ru/info` (`YandexUserInfoService`),
 а затем бэкенд проверяется запросом `GET /objects` с новым токеном (`checkAuth`). Только после

@@ -77,13 +77,13 @@
   `Authorization: OAuth <токен>` (без Bearer), иначе `Authorization: Bearer <backend.token>` из
   `local.properties` через `BuildConfig`; в git не попадает. `AuthInterceptor` добавляет
   выбранный заголовок ко всем запросам.
-- **Усложнение 1 — OAuth через Яндекс ID**: браузерный flow по сценарию кода подтверждения
-  с PKCE (`YandexOAuthService`). Client ID приложения курса
+- **Усложнение 1 — OAuth через Яндекс ID**: implicit-flow в WebView
+  (`ui/auth/YandexOAuthActivity`). Client ID приложения курса
   (`0d0970774e284fa8ba9ff70b6b06479a`) передаётся в `BuildConfig.YANDEX_CLIENT_ID`,
-  Redirect URI — `https://oauth.yandex.ru/verification_code`. Приложение открывает браузер,
-  пользователь вводит код подтверждения (цифры/латинские буквы) в диалоге,
-  `YandexOAuthService` меняет его на токен через `POST https://oauth.yandex.ru/token`
-  с `code_verifier` (без client_secret).
+  Redirect URI — `https://oauth.yandex.ru/verification_code`. WebView открывает
+  `https://oauth.yandex.ru/authorize?response_type=token...`, после согласия Яндекс
+  возвращает `access_token` во фрагменте redirect_uri, WebView перехватывает токен
+  и передаёт его в `ObservationsViewModel.loginYandex`. Ручного обмена кода и PKCE нет.
   Yandex Auth SDK не используется. Полученный токен хранит `data/auth/YandexTokenStore`
   (приватные SharedPreferences), экран получает состояние из
   `ObservationsViewModel.yandexToken`; после входа/выхода вызывается синхронизация.
@@ -117,7 +117,7 @@
   заметки не теряются при выходе. Ещё до смены токена `YandexUserInfoService` проверяет токен
   через `login.yandex.ru/info`, а после — `checkBackendAuth` (GET /objects); сообщение об
   успешном входе показывается только после обеих проверок.
-- **Сделано**: усложнение 1 (OAuth через Яндекс ID: браузер, код подтверждения + PKCE)
+- **Сделано**: усложнение 1 (OAuth через Яндекс ID: WebView implicit-flow)
   и усложнение 2 (очередь с повторами).
 
 ## Дополнительно: кнопка «Погода»
