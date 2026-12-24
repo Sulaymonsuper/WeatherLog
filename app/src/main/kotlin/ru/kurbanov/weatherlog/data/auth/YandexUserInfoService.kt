@@ -33,7 +33,7 @@ class YandexUserInfoService(private val dispatcher: CoroutineDispatcher) {
         val value = token.trim()
         if (value.isEmpty()) throw IOException("Пустой OAuth-токен Яндекса.")
 
-        val body = requestInfo(value, format = "json")
+        val body = requestInfo(value)
         val account = parseYandexAccount(body)
         if (account == null || account.login.isBlank()) {
             throw IOException("Яндекс не вернул логин. Проверьте доступ login:info в OAuth-приложении.")
@@ -41,20 +41,8 @@ class YandexUserInfoService(private val dispatcher: CoroutineDispatcher) {
         account
     }
 
-    /**
-     * Запасной вариант: подписанный Яндексом JWT для этого OAuth-токена.
-     * Некоторые бэкенды ожидают в Authorization именно его, а не access token.
-     */
-    suspend fun fetchJwt(token: String): String = withContext(dispatcher) {
-        val value = token.trim()
-        if (value.isEmpty()) throw IOException("Пустой OAuth-токен Яндекса.")
-        val body = requestInfo(value, format = "jwt").trim()
-        if (!body.startsWith("eyJ")) throw IOException("Яндекс вернул не JWT.")
-        body
-    }
-
-    private fun requestInfo(token: String, format: String): String {
-        val connection = (URL("https://login.yandex.ru/info?format=$format").openConnection() as HttpURLConnection).apply {
+    private fun requestInfo(token: String): String {
+        val connection = (URL("https://login.yandex.ru/info?format=json").openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 10_000
             requestMethod = "GET"

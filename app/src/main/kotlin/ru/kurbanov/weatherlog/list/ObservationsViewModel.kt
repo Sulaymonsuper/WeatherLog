@@ -124,10 +124,9 @@ class ObservationsViewModel(
 
                 val newProfileId = account.profileId
                 val previousProfileKey = currentProfileKey()
-                val backendToken = chooseBackendYandexToken(value)
                 val outcome = try {
                     switchCredentials(
-                        newToken = backendToken,
+                        newToken = value,
                         newProfileId = newProfileId,
                         verifyBackend = true,
                         newProfileKey = keyForYandex(newProfileId),
@@ -137,7 +136,7 @@ class ObservationsViewModel(
                     throw e
                 } catch (e: Exception) {
                     val probe = try {
-                        backendAuthProbe.probe(backendToken)
+                        backendAuthProbe.probe(value)
                     } catch (probeError: CancellationException) {
                         throw probeError
                     } catch (probeError: Exception) {
@@ -271,38 +270,6 @@ class ObservationsViewModel(
         }
         store.dispatch(ListAction.Refresh)
         return SwitchOutcome(backedUpPreviousProfile = backedUp, restoredNewProfile = restored)
-    }
-
-    /**
-     * Бэкенд курса по документации проверяет Yandex OAuth access token. На всякий случай
-     * пробуем ещё JWT из login.yandex.ru/info?format=jwt: если бэкенд ждёт именно его,
-     * вход всё равно сработает; иначе остаёмся на access token.
-     */
-    private suspend fun chooseBackendYandexToken(accessToken: String): String {
-        val accessCode = try {
-            backendAuthProbe.probe(accessToken).oauthCode
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        }
-        if (accessCode == 200) return accessToken
-
-        val jwt = try {
-            yandexUserInfo.fetchJwt(accessToken)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return accessToken
-        }
-        val jwtCode = try {
-            backendAuthProbe.probe(jwt).oauthCode
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            null
-        }
-        return if (jwtCode == 200) jwt else accessToken
     }
 
     private fun keyForYandex(profileId: String): String = "yandex:$profileId"
